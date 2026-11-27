@@ -186,10 +186,16 @@ REGION_BACKFILL_BATCH = 500
 # ############# 匿名级别检测 #################
 # 匿名检测回显接口（按顺序降级；需返回 JSON，支持 httpbin /anything 或 /ip 格式）
 ANONYMITY_URLS = [
+    "http://myip.ipip.net",
+    "http://checkip.amazonaws.com",
+    "http://ipinfo.io/ip",
+    "http://members.3322.org/dyndns/getip",
     "http://httpbin.org/anything",
     "http://httpbin.org/ip",
     "http://ifconfig.me/ip",
     "http://api.ipify.org?format=json",
+    "http://ip.3322.net",
+    "http://ip-api.com/line/?fields=query",
 ]
 
 # 匿名检测单次请求超时（秒，失败快速切换下一个回显端点）

@@ -176,10 +176,14 @@ async def _probe(session, url, timeout):
             return str(ip), headers, response_headers
     # 纯文本 IP 回显（严格校验，避免把 HTML 里的 IP 误判为回显）
     text = str(text or "").strip()
-    if text and len(text) < 120:
+    if text and len(text) < 200 and "<" not in text:
         candidate = text.split()[0].strip()
         if candidate and (_IP_PATTERN.match(candidate) or ":" in candidate and candidate.count(":") > 1):
             return candidate, {}, response_headers
+        # 兼容「当前 IP：1.2.3.4 来自于：…」等中文回显
+        match = re.search(r"((?:\d{1,3}\.){3}\d{1,3})", text)
+        if match:
+            return match.group(1), {}, response_headers
     return None
 
 
