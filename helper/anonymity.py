@@ -205,65 +205,82 @@ async def detect_anonymity(proxy_addr, proxy_types=None, endpoints=None, timeout
         return {"level": None, "origin": "", "endpoint": "", "kind": ""}
 
 
+async def _probe_kind(kind, host, port, username, password, endpoints, timeout):
+    """单个连接器类型内并发探测所有回显端点，返回 [(endpoint, probed)]。"""
+    connector = _make_connector(kind, host, port, username, password)
+    if connector is None:
+        return []
+    output = []
+    try:
+        async with aiohttp.ClientSession(
+                connector=connector,
+                timeout=aiohttp.ClientTimeout(total=max(2, timeout + 1))) as session:
+            tasks = {asyncio.create_task(_probe(session, endpoint, timeout)): endpoint
+                     for endpoint in endpoints}
+            done, pending = await asyncio.wait(tasks.keys(), timeout=timeout + 0.5)
+            for task in pending:
+                task.cancel()
+            for task in done:
+                endpoint = tasks[task]
+                try:
+                    probed = task.result()
+                except Exception:
+                    continue
+                if probed:
+                    output.append((endpoint, probed))
+    except Exception as exc:
+        logger.debug("匿名检测 kind=%s 异常: %s", kind, exc)
+    finally:
+        try:
+            await connector.close()
+        except Exception:
+            pass
+    return output
+
+
 async def _detect_anonymity_inner(proxy_addr, proxy_types=None, endpoints=None, timeout=None):
     parsed = _parse_addr(proxy_addr)
     if not parsed:
         return {"level": None, "origin": "", "endpoint": "", "kind": ""}
     host, port, username, password = parsed
-    if endpoints is None:
+    if endpoints is None or timeout is None:
         conf = ConfigHandler()
-        try:
-            endpoints = conf.anonymityUrls
-            if isinstance(endpoints, str):
-                endpoints = json.loads(endpoints)
-        except Exception:
-            endpoints = None
-        try:
-            timeout = int(timeout or conf.anonymityTimeout or 6)
-        except Exception:
-            timeout = 6
+        if endpoints is None:
+            try:
+                endpoints = conf.anonymityUrls
+                if isinstance(endpoints, str):
+                    endpoints = json.loads(endpoints)
+            except Exception:
+                endpoints = None
+        if timeout is None:
+            try:
+                timeout = int(conf.anonymityTimeout or 6)
+            except Exception:
+                timeout = 6
     if not isinstance(endpoints, list) or not endpoints:
         endpoints = ["http://httpbin.org/anything", "http://httpbin.org/ip"]
     kinds = _kinds_for_types(proxy_types or [])
     if not kinds:
         kinds = ["http", "socks5", "socks4"]
     for kind in kinds:
-        connector = _make_connector(kind, host, port, username, password)
-        if connector is None:
-            continue
-        try:
-            async with aiohttp.ClientSession(connector=connector,
-                                             timeout=aiohttp.ClientTimeout(total=timeout)) as session:
-                levels = []
-                origin_seen = ""
-                for endpoint in endpoints:
-                    try:
-                        probed = await _probe(session, endpoint, timeout)
-                    except Exception as exc:
-                        logger.debug("匿名检测失败 %s kind=%s endpoint=%s: %s",
-                                     proxy_addr, kind, endpoint, exc)
-                        continue
-                    if not probed:
-                        continue
-                    origin, request_headers, response_headers = probed
-                    level = _classify(origin, request_headers, response_headers, host)
-                    if level is None:
-                        continue
-                    levels.append((level, origin, endpoint))
-                    origin_seen = origin_seen or origin
-                    if len(levels) >= 2:
-                        break
-                if levels:
-                    level, origin, endpoint = min(levels, key=lambda item: item[0])
-                    return {"level": level, "origin": origin or origin_seen,
-                            "endpoint": endpoint, "kind": kind}
-        except Exception as exc:
-            logger.debug("匿名检测会话异常 %s kind=%s: %s", proxy_addr, kind, exc)
-        finally:
-            try:
-                await connector.close()
-            except Exception:
-                pass
+        probed_items = await _probe_kind(kind, host, port, username, password, endpoints, timeout)
+        levels = []
+        origin_seen = ""
+        for endpoint, probed in probed_items:
+            if not probed:
+                continue
+            origin, request_headers, response_headers = probed
+            level = _classify(origin, request_headers, response_headers, host)
+            if level is None:
+                continue
+            levels.append((level, origin, endpoint))
+            origin_seen = origin_seen or origin
+            if len(levels) >= 2:
+                break
+        if levels:
+            level, origin, endpoint = min(levels, key=lambda item: item[0])
+            return {"level": level, "origin": origin or origin_seen,
+                    "endpoint": endpoint, "kind": kind}
     return {"level": None, "origin": "", "endpoint": "", "kind": ""}
 
 
