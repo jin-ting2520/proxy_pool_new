@@ -49,7 +49,7 @@ python _ops/push_and_deploy.py -m "feat: 修改说明"
 ```
 
 脚本流程：
-1. 运行单元测试（`--skip-tests` 可跳过）；
+1. 运行单元测试（需要本地 Redis；脚本会尝试自动启动随附的便携版 Redis，`--skip-tests` 可跳过）；
 2. `git add -A` → commit → `git push origin main`；
 3. SSH 到服务器执行 `/root/redeploy_proxy_pool.sh`：
    - `git fetch origin main` + `git reset --hard origin/main`（`.env`、`redis-data/`、`log/` 均在 .gitignore 中，不会被覆盖）；
