@@ -23,6 +23,8 @@ import pp_test_support as support
 
 support.configure_env()
 
+from helper.control import TASKS_HASH  # noqa: E402
+
 import api.adminApi as admin_api  # noqa: E402
 from api.proxyApi import app  # noqa: E402
 from fetcher.sourceMeta import BUILTIN_SOURCES  # noqa: E402
@@ -270,7 +272,7 @@ class OverviewTest(AdminApiTestBase):
         self.login()
         data = self.api("/admin/api/overview")["data"]
         for field in ("version", "now", "pool", "sources", "scheduler", "server",
-                      "redis", "system", "api", "fetch", "check", "source_check"):
+                      "redis", "system", "api", "fetch", "check", "source_check", "tasks"):
             self.assertIn(field, data)
         self.assertEqual(data["version"], APP_VERSION)
         self.assertRegex(data["now"], TIME_RE)
@@ -319,6 +321,46 @@ class OverviewTest(AdminApiTestBase):
         self.assertEqual(
             {item["name"]: item["count"] for item in data["pool"]["regions"]},
             {"香港": 1, "台湾": 1})
+
+
+class TasksAndSourceFetchTest(AdminApiTestBase):
+    def _insert_task(self, task_id, created_epoch, state="done"):
+        self.redis.hset(TASKS_HASH, task_id, json.dumps({
+            "task_id": task_id, "command": "fetch", "state": state,
+            "created_at": "2026-11-28 00:00:00", "created_epoch": created_epoch,
+            "started_at": None, "finished_at": None,
+            "result": {"fetched": 9, "saved": 3}, "error": "",
+        }))
+
+    def test_overview_tasks_sorted_and_compact(self):
+        self._insert_task("cmd_a", 100)
+        self._insert_task("cmd_b", 300, state="running")
+        self.login()
+        data = self.api("/admin/api/overview")["data"]
+        self.assertEqual([item["task_id"] for item in data["tasks"]], ["cmd_b", "cmd_a"])
+        self.assertEqual(data["tasks"][0]["state"], "running")
+        self.assertEqual(data["tasks"][0]["result"], {"fetched": 9, "saved": 3})
+
+    def test_actions_tasks_endpoint(self):
+        self._insert_task("cmd_a", 100)
+        self.login()
+        data = self.api("/admin/api/actions/tasks?limit=5")["data"]
+        self.assertEqual(data["tasks"][0]["task_id"], "cmd_a")
+
+    def test_sources_include_last_fetch_info(self):
+        stats = Stats()
+        stats.record_fetch_run({
+            "started_at": "2026-11-28 00:00:00", "finished_at": "2026-11-28 00:01:00",
+            "epoch": time.time() - 100, "duration_ms": 1000, "fetched": 10,
+            "saved": 2, "sources": {"ip89": 7}, "trigger": "manual"})
+        self.login()
+        data = self.api("/admin/api/sources")["data"]
+        ip89 = next(item for item in data["sources"] if item["name"] == "ip89")
+        self.assertEqual(ip89["fetch"]["last_count"], 7)
+        self.assertEqual(ip89["fetch"]["last_at"], "2026-11-28 00:01:00")
+        other = next(item for item in data["sources"] if item["name"] != "ip89")
+        self.assertEqual(other["fetch"]["last_count"], 0)
+        self.assertEqual(other["fetch"]["last_at"], "")
 
 
 class ChartsTest(AdminApiTestBase):

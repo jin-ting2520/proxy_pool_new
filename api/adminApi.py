@@ -320,6 +320,42 @@ def _next_run(job_id):
 # ---------------------------------------------------------------------- #
 # 概览
 # ---------------------------------------------------------------------- #
+def _compact_task(task):
+    """精简任务字段，避免大结果塞满 overview 响应。"""
+    task = task if isinstance(task, dict) else {}
+    result = task.get("result")
+    summary = None
+    if isinstance(result, dict):
+        keep_keys = ("fetched", "saved", "checked", "alive", "removed", "resolved",
+                     "failed", "total", "ok", "fail", "degraded", "duration_ms",
+                     "state", "skipped")
+        summary = {key: result[key] for key in keep_keys if key in result}
+        if not summary:
+            summary = {"keys": list(result.keys())[:8]}
+    elif isinstance(result, (int, float, str, bool)) or result is None:
+        summary = result
+    else:
+        summary = str(result)[:200]
+    return {
+        "task_id": task.get("task_id"),
+        "command": task.get("command"),
+        "state": task.get("state"),
+        "created_at": task.get("created_at"),
+        "created_epoch": task.get("created_epoch"),
+        "started_at": task.get("started_at"),
+        "finished_at": task.get("finished_at"),
+        "error": task.get("error") or "",
+        "result": summary,
+    }
+
+
+def _recent_tasks(limit=10):
+    try:
+        return [_compact_task(task) for task in Control().list_tasks(limit=limit)]
+    except Exception:
+        return []
+
+
 @admin_bp.route("/api/overview")
 def api_overview():
     cache = _load_proxies()
@@ -397,6 +433,7 @@ def api_overview():
             "errors_1h": api_totals.get("errors_1h", 0),
             "top_endpoints": api_totals.get("top_endpoints", []),
         },
+        "tasks": _recent_tasks(limit=10),
         "fetch": {"last_run": last_fetch, "next_run": _next_run("proxy_fetch")},
         "check": {"last_run": last_check, "next_run": _next_run("proxy_check")},
         "source_check": {
@@ -638,6 +675,29 @@ def api_charts():
 def api_sources():
     handler = SourceHandler()
     sources = handler.list_sources()
+    # 每个源最近一次「全量抓取」时间/条数（来自 stats:fetch 抓取运行历史）
+    fetch_map = {}
+    try:
+        stats_obj = _stats()
+        for run in stats_obj.fetch_runs(limit=50):
+            if not isinstance(run, dict):
+                continue
+            finished_at = run.get("finished_at") or run.get("started_at") or ""
+            epoch = run.get("epoch") or 0
+            for name, count in (run.get("sources") or {}).items():
+                if name not in fetch_map:
+                    fetch_map[name] = {
+                        "last_at": finished_at,
+                        "last_count": int(count or 0),
+                        "run_epoch": epoch,
+                        "trigger": run.get("trigger") or "",
+                    }
+    except Exception as exc:
+        logger.warning("读取抓取运行历史失败: %s", exc)
+        fetch_map = {}
+    for item in sources:
+        item["fetch"] = fetch_map.get(item.get("name"),
+                                      {"last_at": "", "last_count": 0, "run_epoch": 0, "trigger": ""})
     data = {
         "total": len(sources),
         "enabled": sum(1 for item in sources if item.get("enabled")),
@@ -971,6 +1031,15 @@ def api_action(command):
         message = "已有相同的%s任务在执行中，已直接复用该任务" % command_labels.get(control_command, "任务")
     return ok({"task_id": task["task_id"], "command": command, "state": task["state"],
                "dedup": bool(task.get("dedup"))}, message=message)
+
+
+@admin_bp.route("/api/actions/tasks")
+def api_action_tasks():
+    try:
+        limit = int(request.args.get("limit", 20))
+    except (TypeError, ValueError):
+        limit = 20
+    return ok({"tasks": _recent_tasks(limit=limit)})
 
 
 @admin_bp.route("/api/actions/status")

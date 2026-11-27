@@ -10,6 +10,7 @@
   - expire_stale / clear_queue / queue_length
 """
 
+import json
 import time
 import unittest
 
@@ -194,6 +195,66 @@ class PollCompleteTest(ControlTestBase):
         self.assertIsNone(self.control.complete("cmd_missing"))
         self.assertIsNone(self.control.status("cmd_missing"))
         self.assertIsNone(self.control.status(None))
+
+
+class ListTasksTest(ControlTestBase):
+    def _insert_task(self, task_id, created_epoch, state="done"):
+        task = {
+            "task_id": task_id,
+            "command": "fetch",
+            "state": state,
+            "created_at": "2026-11-28 00:00:00",
+            "created_epoch": created_epoch,
+            "started_at": None,
+            "finished_at": None,
+            "result": {"fetched": 1},
+            "error": "",
+        }
+        self.redis.hset(TASKS_HASH, task_id, json.dumps(task))
+
+    def test_list_tasks_sorted_by_created_desc(self):
+        self._insert_task("cmd_old", 100)
+        self._insert_task("cmd_new", 300)
+        self._insert_task("cmd_mid", 200)
+        tasks = self.control.list_tasks(limit=10)
+        self.assertEqual([item["task_id"] for item in tasks],
+                         ["cmd_new", "cmd_mid", "cmd_old"])
+        self.assertEqual(len(self.control.list_tasks(limit=2)), 2)
+
+    def test_list_tasks_empty(self):
+        self.assertEqual(self.control.list_tasks(), [])
+
+
+class RecoverInterruptedTest(ControlTestBase):
+    def _insert(self, task_id, state, created_epoch=None):
+        task = {
+            "task_id": task_id, "command": "fetch", "state": state,
+            "created_at": "2026-11-28 00:00:00",
+            "created_epoch": created_epoch if created_epoch is not None else time.time(),
+            "started_at": "2026-11-28 00:00:01", "finished_at": None,
+            "result": None, "error": "",
+        }
+        self.redis.hset(TASKS_HASH, task_id, json.dumps(task))
+
+    def test_recover_interrupted_marks_running_failed(self):
+        self._insert("cmd_running", "running")
+        self._insert("cmd_done", "done")
+        self._insert("cmd_queued", "queued")
+        recovered = self.control.recover_interrupted()
+        self.assertEqual(recovered, 1)
+        tasks = {task["task_id"]: task for task in self.control.list_tasks(limit=10)}
+        self.assertEqual(tasks["cmd_running"]["state"], "failed")
+        self.assertIn("中断", tasks["cmd_running"]["error"])
+        self.assertEqual(tasks["cmd_done"]["state"], "done")
+        self.assertEqual(tasks["cmd_queued"]["state"], "queued")
+
+    def test_expire_stale_marks_long_running_failed(self):
+        from helper.control import RUNNING_STALE_SECONDS
+        self._insert("cmd_stale_run", "running", time.time() - RUNNING_STALE_SECONDS - 10)
+        self.control.expire_stale()
+        task = self.control.status("cmd_stale_run")
+        self.assertEqual(task["state"], "failed")
+        self.assertIn("执行超时", task["error"])
 
 
 class MaintenanceTest(ControlTestBase):

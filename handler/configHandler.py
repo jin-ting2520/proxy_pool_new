@@ -126,7 +126,7 @@ CONFIG_SCHEMA = [
     {"key": "SOURCE_CHECK_CONCURRENCY", "label": "源检测并发数", "group": "source", "type": "int",
      "min": 1, "max": 10, "description": "批量检测抓取源时的并发数"},
     {"key": "SOURCE_CHECK_MAX_PROXIES", "label": "单源检测样本量", "group": "source", "type": "int",
-     "min": 10, "max": 10000, "description": "检测单个源时最多拉取多少条代理，越大越准确但越慢"},
+     "min": 0, "max": 1000000, "description": "0=不限量（展示源的真实全量抓取数量）；大于 0 时只统计前 N 条，越大越准确但越慢"},
     {"key": "SOURCE_MIN_VALID", "label": "可用判定阈值", "group": "source", "type": "int",
      "min": 1, "max": 1000, "description": "至少抓到多少条格式合法的代理才算该源可用"},
     {"key": "SOURCE_AUTO_DISABLE_THRESHOLD", "label": "自动禁用阈值", "group": "source", "type": "int",

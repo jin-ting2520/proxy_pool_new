@@ -45,6 +45,8 @@ QUEUE_EXPIRE_SECONDS = 600
 # 已完成任务保留数量/时间
 KEEP_TASKS = 500
 KEEP_TASK_SECONDS = 86400
+# 运行中任务超过该秒数仍未结束视为异常（任何正常任务都不应超过 6 小时）
+RUNNING_STALE_SECONDS = 6 * 3600
 
 _TASK_STATES = ("queued", "running", "done", "failed", "expired", "unknown")
 
@@ -173,6 +175,20 @@ class Control(object):
     # ------------------------------------------------------------------ #
     # 状态查询 / 维护
     # ------------------------------------------------------------------ #
+    def list_tasks(self, limit=20):
+        """最近任务列表（按创建时间倒序），供管理后台「最近任务/状态」展示。"""
+        try:
+            tasks = self.store.hgetall_json(TASKS_HASH) or {}
+        except Exception:
+            return []
+        items = [task for task in tasks.values() if isinstance(task, dict)]
+        items.sort(key=lambda task: float(task.get("created_epoch") or 0), reverse=True)
+        try:
+            limit = max(1, min(int(limit), 100))
+        except (TypeError, ValueError):
+            limit = 20
+        return items[:limit]
+
     def status(self, task_id):
         if not task_id:
             return None
@@ -187,6 +203,24 @@ class Control(object):
             return self.store.llen(QUEUE_KEY)
         except Exception:
             return 0
+
+    def recover_interrupted(self):
+        """调度器启动时调用：把上次进程遗留的 running 任务标记为失败，避免永远“执行中”。"""
+        recovered = 0
+        try:
+            tasks = self.store.hgetall_json(TASKS_HASH) or {}
+        except Exception:
+            return 0
+        for task_id, task in tasks.items():
+            if not isinstance(task, dict) or task.get("state") != "running":
+                continue
+            task.update({"state": "failed", "finished_at": _now(),
+                         "error": "调度器重启导致任务中断，请重新发起"})
+            self._save(task)
+            recovered += 1
+        if recovered:
+            logger.warning("已标记 %s 个中断的手动任务为失败", recovered)
+        return recovered
 
     def expire_stale(self):
         """清理超时未执行与过期的历史任务，返回清理数量。"""
@@ -204,6 +238,9 @@ class Control(object):
             created = float(task.get("created_epoch") or 0)
             if task.get("state") == "queued" and now - created > QUEUE_EXPIRE_SECONDS:
                 task.update({"state": "expired", "finished_at": _now(), "error": "排队超时未执行"})
+                self._save(task)
+            elif task.get("state") == "running" and now - created > RUNNING_STALE_SECONDS:
+                task.update({"state": "failed", "finished_at": _now(), "error": "执行超时（>6 小时）"})
                 self._save(task)
             elif task.get("state") in ("done", "failed", "expired") and now - created > KEEP_TASK_SECONDS:
                 self._delete(task_id)

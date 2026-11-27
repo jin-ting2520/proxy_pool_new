@@ -145,7 +145,9 @@ class SourceChecker(object):
             return self._record(name, record, result, trigger)
 
         timeout = int(self.conf.sourceCheckTimeout or 60)
-        limit = int(limit or self.conf.sourceCheckMaxProxies or 500)
+        if limit is None:
+            limit = int(self.conf.sourceCheckMaxProxies or 0)
+        limit = max(0, int(limit or 0))
         started = time.time()
         state = {"count": 0, "valid": 0, "samples": [], "error": "", "stop": False}
         payload = self._consume(fetcher, state, limit, timeout)

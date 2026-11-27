@@ -141,9 +141,9 @@
           </div>
         </div>
         <div class="topbar-actions">
-          <button type="button" class="btn btn-primary btn-sm" id="btn-fetch">立即抓取</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-check">立即检测</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-source-check">检测抓取源</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-fetch" title="立即全量抓取所有已启用抓取源，并校验入池（由调度器执行，可能持续较久）">立即抓取</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-check" title="立即检测代理池中全部代理的可用性（由调度器执行）">立即检测</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-source-check" title="立即检测所有已启用抓取源的可用性（试抓统计，不写入代理池）">检测抓取源</button>
           <button type="button" class="icon-btn" id="btn-top-refresh" title="刷新当前页" aria-label="刷新当前页">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M20 11a8 8 0 1 0-2.5 6.4"/><path d="M20 4.5V11h-6.2"/>
@@ -232,6 +232,7 @@
             <div>
               <h2>抓取源</h2>
               <p class="page-sub" id="source-count-info">--</p>
+              <p class="page-hint">检测 = 试抓统计（不入池） · 抓取 = 全量抓取并校验入池</p>
             </div>
             <div class="toolbar">
               <input class="input" type="search" id="source-search" placeholder="搜索名称 / 标签 / 描述">
@@ -246,7 +247,7 @@
                 <option value="disabled">已禁用</option>
               </select>
               <button type="button" class="btn btn-ghost" id="btn-sources-refresh">刷新</button>
-              <button type="button" class="btn btn-ghost" id="btn-source-check-all">全部检测</button>
+              <button type="button" class="btn btn-ghost" id="btn-source-check-all" title="试抓所有已启用源并统计条数/合法率（不写入代理池）">全部检测</button>
               <button type="button" class="btn btn-primary" id="btn-source-add">+ 新增源</button>
             </div>
           </div>
@@ -267,7 +268,9 @@
                     <th>URL 数</th>
                     <th>启用</th>
                     <th>最近检测</th>
-                    <th>数量 / 有效</th>
+                    <th>抓取时间</th>
+                    <th title="最近一次全量抓取该源的真实条数（fetch.last_count，未截断）">抓取数量</th>
+                    <th title="检测统计；检测样本量默认不限量，可在实时配置 → 抓取源 → 单源检测样本量调整">数量 / 有效</th>
                     <th>耗时</th>
                     <th>成功率</th>
                     <th>连续失败</th>

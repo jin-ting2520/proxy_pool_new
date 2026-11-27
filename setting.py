@@ -34,7 +34,7 @@ BANNER = r"""
 ****************************************************************
 """
 
-VERSION = "3.2.0"
+VERSION = "3.2.1"
 
 # ############### server config ###############
 HOST = "0.0.0.0"
@@ -146,8 +146,8 @@ SOURCE_CHECK_TIMEOUT = 60
 # 抓取源检测并发数（1-10）
 SOURCE_CHECK_CONCURRENCY = 3
 
-# 单源检测最多拉取多少条代理（避免大源耗时过久）
-SOURCE_CHECK_MAX_PROXIES = 500
+# 单源检测最多拉取多少条代理（0=不限量，展示源的真实全量抓取数量；大列表源为纯文本解析，开销很低）
+SOURCE_CHECK_MAX_PROXIES = 0
 
 # 至少抓到多少条格式合法的代理才算「可用」
 SOURCE_MIN_VALID = 1

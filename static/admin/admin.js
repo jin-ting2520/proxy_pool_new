@@ -60,6 +60,25 @@
     'region-backfill': '/actions/region-backfill',
     'anonymity-backfill': '/actions/anonymity-backfill'
   };
+  /* v3.2.1 手动任务超时（毫秒）：超时仅转「后台运行」并降低轮询频率，不再判定为前端「已过期」 */
+  var ACTION_TIMEOUT_MS = {
+    fetch: 4 * 60 * 60 * 1000,
+    check: 3 * 60 * 60 * 1000,
+    'source-check': 60 * 60 * 1000,
+    'region-backfill': 60 * 60 * 1000,
+    'anonymity-backfill': 60 * 60 * 1000
+  };
+  var ACTION_DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
+  var TASK_STATE_META = {
+    queued: { text: '排队中', badgeClass: 'badge-info', dot: 'info' },
+    running: { text: '执行中', badgeClass: 'badge-info', dot: 'info' },
+    done: { text: '完成', badgeClass: 'badge-ok', dot: 'ok' },
+    failed: { text: '失败', badgeClass: 'badge-danger', dot: 'danger' },
+    expired: { text: '已过期', badgeClass: 'badge-warn', dot: 'warn' }
+  };
+  var SOURCE_TRIGGER_LABELS = {
+    schedule: '定时', manual: '手动', api: '接口', system: '系统', startup: '启动'
+  };
   var TOAST_ICONS = { success: '✓', error: '✕', warning: '!', info: 'i' };
 
   var state = {
@@ -174,6 +193,66 @@
 
   function fmtTime(value) { return dash(value); }
 
+  /* 时间排序辅助：兼容 "YYYY-MM-DD HH:MM:SS"、epoch 秒/毫秒 */
+  function parseTimeMs(value) {
+    if (value === null || value === undefined || value === '') return 0;
+    if (typeof value === 'number') {
+      if (!isFinite(value) || value <= 0) return 0;
+      return value > 1e12 ? value : value * 1000;
+    }
+    var text = String(value).trim();
+    if (!text) return 0;
+    if (/^\d{10,13}$/.test(text)) {
+      var number = Number(text);
+      return isFinite(number) ? (text.length <= 10 ? number * 1000 : number) : 0;
+    }
+    var ms = Date.parse(text.replace(' ', 'T'));
+    return isFinite(ms) ? ms : 0;
+  }
+
+  function epochSecondsMs(value) {
+    var number = toNum(value);
+    return isFinite(number) && number > 0 ? number * 1000 : 0;
+  }
+
+  function actionTimeoutMs(command) {
+    var key = String(command || '');
+    return ACTION_TIMEOUT_MS[key] !== undefined ? ACTION_TIMEOUT_MS[key] : ACTION_DEFAULT_TIMEOUT_MS;
+  }
+
+  function taskStateMeta(stateValue, timedOut) {
+    var meta = TASK_STATE_META[stateValue] ||
+      { text: dash(stateValue), badgeClass: 'badge-info', dot: 'info' };
+    if (timedOut && stateValue !== 'done' && stateValue !== 'failed' && stateValue !== 'expired') {
+      return { text: '后台运行', badgeClass: 'badge-warn', dot: 'warn' };
+    }
+    return meta;
+  }
+
+  /* 手动任务 result 摘要（后端已精简为 fetched/saved/checked/... 等字段） */
+  function formatTaskResult(result) {
+    if (result === null || result === undefined) return '';
+    if (typeof result !== 'object') return String(result);
+    var parts = [];
+    [
+      ['fetched', '抓取'], ['saved', '入库'], ['checked', '检测'], ['alive', '存活'],
+      ['removed', '移除'], ['resolved', '回填'], ['failed', '失败'],
+      ['total', '共'], ['ok', '正常'], ['degraded', '降级'], ['fail', '失败'], ['skipped', '跳过']
+    ].forEach(function (step) {
+      var value = result[step[0]];
+      if (value === undefined || value === null) return;
+      parts.push(step[1] + ' ' + fmtNum(value));
+    });
+    if (!parts.length) {
+      var keys = Object.keys(result);
+      return keys.length ? keys.slice(0, 5).join('、') : '';
+    }
+    if (result.duration_ms !== undefined && result.duration_ms !== null) {
+      parts.push('耗时 ' + fmtDur(result.duration_ms));
+    }
+    return parts.join(' · ');
+  }
+
   function nowStamp() {
     var date = new Date();
     return String(date.getFullYear()) + pad2(date.getMonth() + 1) + pad2(date.getDate()) +
@@ -242,6 +321,12 @@
       if (SOURCE_PARSERS[i].value === key) return SOURCE_PARSERS[i];
     }
     return null;
+  }
+
+  function sourceTriggerLabel(trigger) {
+    var key = String(trigger || '').trim();
+    if (!key) return '--';
+    return SOURCE_TRIGGER_LABELS[key] || key;
   }
 
   function anonLabel(value) {
@@ -840,55 +925,158 @@
     }
   }
 
+  function removeActionPollers(taskId) {
+    removePoller('action:' + taskId);
+    removePoller('action-slow:' + taskId);
+  }
+
   function trackAction(taskId, command, initialState) {
     if (!taskId) return;
-    state.actionTasks.set(taskId, {
+    state.actionTasks.set(String(taskId), {
       taskId: String(taskId),
       command: command || '',
       state: initialState || 'queued',
       createdAt: Date.now(),
-      error: ''
+      startedAt: '',
+      finishedAt: '',
+      error: '',
+      result: null,
+      timedOut: false,
+      notified: false
     });
     renderRecentTasks(state.overview || {});
     addPoller('action:' + taskId, function () { return pollAction(taskId); }, 2000);
   }
 
+  /* source-check 是 SourceChecker 独立任务：用 /sources/check/status 轮询并映射为任务状态 */
+  function sourceCheckTaskProgress(record, progress) {
+    progress = progress || {};
+    var total = toNum(progress.total) || 0;
+    var done = toNum(progress.done) || 0;
+    var running = !!progress.running;
+    var sameTask = !progress.task_id || String(progress.task_id) === String(record.taskId);
+    var data = {
+      state: record.state,
+      started_at: progress.started_at || '',
+      finished_at: progress.finished_at || '',
+      error: progress.error || '',
+      result: null
+    };
+    if (!sameTask) return data;
+    if (running) {
+      data.state = 'running';
+      return data;
+    }
+    var results = Array.isArray(progress.results) ? progress.results : [];
+    var okCount = 0;
+    var degradedCount = 0;
+    var failCount = 0;
+    results.forEach(function (item) {
+      var status = item && item.status;
+      if (status === 'ok') okCount += 1;
+      else if (status === 'degraded') degradedCount += 1;
+      else if (status === 'fail') failCount += 1;
+    });
+    if (progress.finished_at && done >= total) {
+      data.state = progress.error ? 'failed' : 'done';
+      data.result = { total: total, ok: okCount, degraded: degradedCount, fail: failCount };
+    }
+    return data;
+  }
+
+  function notifyActionFinished(record) {
+    if (!record || record.notified) return;
+    if (record.state !== 'done' && record.state !== 'failed' && record.state !== 'expired') return;
+    record.notified = true;
+    removeActionPollers(record.taskId);
+    if (record.state === 'done') {
+      toast(actionLabel(record.command) + '已完成', 'success', 4000);
+    } else if (record.state === 'failed') {
+      toast(actionLabel(record.command) + '失败' + (record.error ? '：' + record.error : ''), 'error', 6000);
+    } else {
+      toast(actionLabel(record.command) + '已过期（调度器未领取）', 'warning', 6000);
+    }
+  }
+
   async function pollAction(taskId) {
     var record = state.actionTasks.get(taskId);
-    if (!record) { removePoller('action:' + taskId); return; }
-    if (Date.now() - record.createdAt > 10 * 60 * 1000) {
-      removePoller('action:' + taskId);
-      record.state = 'expired';
-      record.error = '超过 10 分钟未完成，已停止轮询';
-      renderRecentTasks(state.overview || {});
-      toast(actionLabel(record.command) + '：任务超时未完成', 'warning', 5000);
-      return;
+    if (!record) { removeActionPollers(taskId); return; }
+    if (record.notified) { removeActionPollers(taskId); return; }
+    if (!record.timedOut) {
+      var limit = actionTimeoutMs(record.command);
+      if (Date.now() - record.createdAt > limit) {
+        /* 单源不限量后「立即抓取」可能执行超过 10 分钟：保留任务记录标记「后台运行」，
+           停止 2s 高频轮询改为 60s 低频刷新，最终状态以 /actions/status 或 overview.tasks 为准 */
+        record.timedOut = true;
+        record.timeoutMs = limit;
+        removePoller('action:' + taskId);
+        addPoller('action-slow:' + taskId, function () { return pollAction(taskId); }, 60000);
+        renderRecentTasks(state.overview || {});
+      }
     }
     try {
-      var result = await api('/actions/status', { query: { task_id: taskId }, silent: true });
-      var data = result.data || {};
+      var data;
+      if (record.command === 'source-check') {
+        var statusResult = await api('/sources/check/status', { silent: true });
+        data = sourceCheckTaskProgress(record, statusResult.data || {});
+      } else {
+        var result = await api('/actions/status', { query: { task_id: taskId }, silent: true });
+        data = result.data || {};
+      }
       record.state = data.state || record.state;
       record.error = data.error || '';
-      record.result = data.result || null;
+      if (data.result !== undefined) record.result = data.result;
+      record.startedAt = data.started_at || record.startedAt;
+      record.finishedAt = data.finished_at || record.finishedAt;
+      if (record.state === 'done' || record.state === 'failed' || record.state === 'expired') {
+        record.timedOut = false;
+      }
       renderRecentTasks(state.overview || {});
       if (record.state === 'done' || record.state === 'failed' || record.state === 'expired') {
-        removePoller('action:' + taskId);
-        if (record.state === 'done') {
-          toast(actionLabel(record.command) + '已完成', 'success', 4000);
-          if (state.route === 'dashboard') loadOverview();
-        } else if (record.state === 'failed') {
-          toast(actionLabel(record.command) + '失败' + (record.error ? '：' + record.error : ''), 'error', 6000);
+        if (record.command === 'source-check' && state.route === 'sources') {
+          /* 抓取源页已有批量检测完成 Toast（pollSourceCheck），这里只收尾不重复提示 */
+          record.notified = true;
+          removeActionPollers(taskId);
         } else {
-          toast(actionLabel(record.command) + '已过期（调度器未领取）', 'warning', 6000);
+          notifyActionFinished(record);
         }
+        if (record.state === 'done' && state.route === 'dashboard') loadOverview();
       }
     } catch (err) {
       if (err && err.status === 401) {
-        removePoller('action:' + taskId);
+        removeActionPollers(taskId);
+        return;
+      }
+      if (err && err.status === 404 && record.timedOut) {
+        /* 后台任务记录已被后端清理：停止低频轮询，保留一条说明 */
+        removeActionPollers(taskId);
+        record.error = '任务记录已不可查询（可能已被清理）';
+        renderRecentTasks(state.overview || {});
         return;
       }
       /* 其他错误保留轮询，等待下次重试 */
     }
+  }
+
+  /* 用 overview.tasks（后端最近任务）同步本地任务状态，完成/失败时补发 Toast */
+  function reconcileActionTasks(tasks) {
+    if (!Array.isArray(tasks) || !tasks.length) return;
+    tasks.forEach(function (task) {
+      if (!task || !task.task_id) return;
+      var record = state.actionTasks.get(String(task.task_id));
+      if (!record) return;
+      record.state = task.state || record.state;
+      record.error = task.error || record.error || '';
+      if (task.result !== undefined) record.result = task.result;
+      record.startedAt = task.started_at || record.startedAt;
+      record.finishedAt = task.finished_at || record.finishedAt;
+      if (record.state === 'done' || record.state === 'failed' || record.state === 'expired') {
+        record.timedOut = false;
+      }
+      if (!record.notified && state.route === 'dashboard') {
+        notifyActionFinished(record);
+      }
+    });
   }
 
   /* ==================== 通用小图标（内联 SVG） ==================== */
@@ -971,6 +1159,7 @@
       var data = result.data || {};
       state.overview = data;
       if (data.version) setVersion(data.version);
+      reconcileActionTasks(data.tasks);
       renderStatCards(data);
       renderRecentTasks(data);
     } catch (err) {
@@ -1115,76 +1304,160 @@
     var box = el('recent-tasks');
     if (!box) return;
     data = data || {};
+    var now = Date.now();
     var rows = [];
+
+    function pushRow(row) {
+      if (!row) return;
+      row.sortTs = isNum(row.sortTs) ? Number(row.sortTs) : 0;
+      row.order = isNum(row.order) ? Number(row.order) : 0;
+      rows.push(row);
+    }
+
+    /* ---------- 服务器 / 调度器在线状态：置顶 ---------- */
     var scheduler = data.scheduler || {};
     var server = data.server || {};
-    rows.push({
+    pushRow({
       dot: scheduler.online ? 'ok' : 'danger',
       title: '调度器',
       badge: scheduler.online ? '在线' : '离线',
       badgeClass: scheduler.online ? 'badge-ok' : 'badge-danger',
       meta: scheduler.online
         ? '心跳 ' + dash(scheduler.heartbeat_age) + ' s · PID ' + dash(scheduler.pid) + ' · 启动于 ' + fmtTime(scheduler.started_at)
-        : '调度器未运行，定时任务不会执行'
+        : '调度器未运行，定时任务不会执行',
+      sortTs: now,
+      order: 0
     });
-    rows.push({
+    pushRow({
       dot: server.online ? 'ok' : 'danger',
       title: '服务端',
       badge: server.online ? '在线' : '离线',
       badgeClass: server.online ? 'badge-ok' : 'badge-danger',
-      meta: 'Worker ' + fmtNum(server.workers) + ' · 心跳 ' + dash(server.heartbeat_age) + ' s · 运行 ' + fmtUptime(server.uptime_seconds)
+      meta: 'Worker ' + fmtNum(server.workers) + ' · 心跳 ' + dash(server.heartbeat_age) + ' s · 运行 ' + fmtUptime(server.uptime_seconds),
+      sortTs: now,
+      order: 1
     });
-    (Array.isArray(scheduler.jobs) ? scheduler.jobs : []).forEach(function (job) {
-      rows.push({
-        dot: 'info',
-        title: '定时任务 · ' + dash(job.name || job.id),
-        badge: '已排程',
-        badgeClass: 'badge-info',
-        meta: '下次运行 ' + fmtTime(job.next_run)
-      });
-    });
+
+    /* ---------- 最近抓取 / 检测 / 源检测：按运行 epoch（或开始时间）排序 ---------- */
     var lastFetch = (data.fetch || {}).last_run || {};
-    rows.push({
+    pushRow({
       dot: lastFetch.error ? 'danger' : (lastFetch.finished_at ? 'ok' : 'muted'),
       title: '最近抓取',
       badge: lastFetch.error ? '异常' : (lastFetch.finished_at ? '完成' : '--'),
       badgeClass: lastFetch.error ? 'badge-danger' : 'badge-ok',
       meta: lastFetch.started_at
         ? '开始 ' + fmtTime(lastFetch.started_at) + ' · 抓取 ' + fmtNum(lastFetch.fetched) + ' · 入库 ' + fmtNum(lastFetch.saved) + ' · 耗时 ' + fmtDur(lastFetch.duration_ms) + ' · 触发 ' + dash(lastFetch.trigger)
-        : '暂无抓取记录'
+        : '暂无抓取记录',
+      sortTs: epochSecondsMs(lastFetch.epoch) || parseTimeMs(lastFetch.finished_at) || parseTimeMs(lastFetch.started_at),
+      order: 20
     });
     var lastCheck = (data.check || {}).last_run || {};
-    rows.push({
+    pushRow({
       dot: lastCheck.error ? 'danger' : (lastCheck.finished_at ? 'ok' : 'muted'),
       title: '最近检测',
       badge: lastCheck.error ? '异常' : (lastCheck.finished_at ? '完成' : '--'),
       badgeClass: lastCheck.error ? 'badge-danger' : 'badge-ok',
       meta: lastCheck.started_at
         ? '开始 ' + fmtTime(lastCheck.started_at) + ' · 检测 ' + fmtNum(lastCheck.checked) + ' · 存活 ' + fmtNum(lastCheck.alive) + ' · 移除 ' + fmtNum(lastCheck.removed) + ' · 耗时 ' + fmtDur(lastCheck.duration_ms)
-        : '暂无检测记录'
+        : '暂无检测记录',
+      sortTs: epochSecondsMs(lastCheck.epoch) || parseTimeMs(lastCheck.finished_at) || parseTimeMs(lastCheck.started_at),
+      order: 21
     });
     var sourceCheck = data.source_check || {};
     var lastSourceRun = sourceCheck.last_run || {};
-    rows.push({
+    pushRow({
       dot: sourceCheck.running ? 'info' : (lastSourceRun.finished_at ? 'ok' : 'muted'),
       title: '最近抓取源检测',
       badge: sourceCheck.running ? '运行中' : (lastSourceRun.finished_at ? '完成' : '--'),
       badgeClass: sourceCheck.running ? 'badge-info' : 'badge-ok',
       meta: lastSourceRun.started_at
         ? '开始 ' + fmtTime(lastSourceRun.started_at) + ' · 共 ' + fmtNum(lastSourceRun.total) + ' · 正常 ' + fmtNum(lastSourceRun.ok) + ' · 降级 ' + fmtNum(lastSourceRun.degraded) + ' · 失败 ' + fmtNum(lastSourceRun.fail)
-        : '暂无抓取源检测记录'
+        : '暂无抓取源检测记录',
+      sortTs: parseTimeMs(lastSourceRun.finished_at) || parseTimeMs(lastSourceRun.started_at),
+      order: 22
     });
-    Array.from(state.actionTasks.values()).slice(-5).reverse().forEach(function (task) {
-      var stateText = { queued: '排队中', running: '执行中', done: '完成', failed: '失败', expired: '已过期' }[task.state] || dash(task.state);
-      var badgeClass = task.state === 'done' ? 'badge-ok' : (task.state === 'failed' ? 'badge-danger' : (task.state === 'expired' ? 'badge-warn' : 'badge-info'));
-      var dot = task.state === 'done' ? 'ok' : (task.state === 'failed' ? 'danger' : (task.state === 'expired' ? 'warn' : 'info'));
-      rows.push({
-        dot: dot,
-        title: '手动任务 · ' + actionLabel(task.command),
-        badge: stateText,
-        badgeClass: badgeClass,
-        meta: '任务 ' + dash(task.taskId) + (task.error ? ' · ' + task.error : '')
+
+    /* ---------- 手动任务：后端 overview.tasks 与本机 actionTasks 按 task_id 合并去重 ---------- */
+    var taskMap = new Map();
+    (Array.isArray(data.tasks) ? data.tasks : []).forEach(function (task) {
+      if (!task || !task.task_id) return;
+      var id = String(task.task_id);
+      var local = state.actionTasks.get(id) || null;
+      taskMap.set(id, {
+        taskId: id,
+        command: task.command || (local && local.command) || '',
+        state: task.state || (local && local.state) || 'queued',
+        createdAt: epochSecondsMs(task.created_epoch) || parseTimeMs(task.created_at) ||
+          (local && local.createdAt) || 0,
+        createdAtText: task.created_at || '',
+        startedAt: task.started_at || (local && local.startedAt) || '',
+        finishedAt: task.finished_at || (local && local.finishedAt) || '',
+        error: task.error || (local && local.error) || '',
+        result: task.result !== undefined ? task.result : (local && local.result),
+        timedOut: !!(local && local.timedOut &&
+          task.state !== 'done' && task.state !== 'failed' && task.state !== 'expired')
       });
+    });
+    state.actionTasks.forEach(function (local, id) {
+      if (taskMap.has(id)) return;
+      taskMap.set(id, {
+        taskId: id,
+        command: local.command || '',
+        state: local.state || 'queued',
+        createdAt: local.createdAt || 0,
+        createdAtText: '',
+        startedAt: local.startedAt || '',
+        finishedAt: local.finishedAt || '',
+        error: local.error || '',
+        result: local.result,
+        timedOut: !!local.timedOut
+      });
+    });
+    taskMap.forEach(function (task) {
+      var meta = taskStateMeta(task.state, task.timedOut);
+      var parts = ['任务 ' + dash(task.taskId)];
+      if (task.createdAtText) parts.push('创建 ' + task.createdAtText);
+      if (task.startedAt) parts.push('开始 ' + task.startedAt);
+      if (task.finishedAt) parts.push('完成 ' + task.finishedAt);
+      var resultText = formatTaskResult(task.result);
+      if (resultText) parts.push(resultText);
+      if (task.error) parts.push(task.error);
+      if (task.timedOut) {
+        var minutes = task.createdAt ? Math.max(0, Math.floor((now - task.createdAt) / 60000)) : 0;
+        parts.push('任务仍在后台执行（已超过 ' + minutes + ' 分钟），最终状态见最近任务或稍后刷新');
+      }
+      pushRow({
+        dot: meta.dot,
+        title: '手动任务 · ' + actionLabel(task.command),
+        badge: meta.text,
+        badgeClass: meta.badgeClass,
+        meta: parts.join(' · '),
+        sortTs: task.createdAt,
+        order: 10
+      });
+    });
+
+    /* ---------- 定时任务：置底，按下次运行时间升序 ---------- */
+    var jobs = (Array.isArray(scheduler.jobs) ? scheduler.jobs : []).slice();
+    jobs.sort(function (a, b) {
+      return parseTimeMs(a && a.next_run) - parseTimeMs(b && b.next_run);
+    });
+    jobs.forEach(function (job, index) {
+      pushRow({
+        dot: 'info',
+        title: '定时任务 · ' + dash(job.name || job.id),
+        badge: '已排程',
+        badgeClass: 'badge-info',
+        meta: '下次运行 ' + fmtTime(job.next_run),
+        sortTs: 0,
+        order: 90 + index
+      });
+    });
+
+    /* ---------- 按时间倒序渲染（同一时间按 type 顺序稳定排序） ---------- */
+    rows.sort(function (a, b) {
+      if (b.sortTs !== a.sortTs) return b.sortTs - a.sortTs;
+      return a.order - b.order;
     });
 
     box.innerHTML = rows.map(function (row) {
@@ -1368,17 +1641,19 @@
     removePollersByPrefix('sources:');
   }
 
-  async function loadSources() {
+  async function loadSources(options) {
+    options = options || {};
+    var quiet = !!options.quiet;
     var tbody = el('source-tbody');
-    if (tbody && !state.sources) tbody.innerHTML = loadingRow(13);
+    if (tbody && !state.sources && !quiet) tbody.innerHTML = loadingRow(15);
     try {
       var result = await api('/sources', { silent: true });
       state.sources = result.data || { sources: [] };
       renderSourceTable();
     } catch (err) {
       if (err && err.status === 401) return;
-      if (!state.sources) {
-        if (tbody) tbody.innerHTML = emptyRow(13, '抓取源加载失败：' + (err.message || '未知错误'));
+      if (!quiet && !state.sources) {
+        if (tbody) tbody.innerHTML = emptyRow(15, '抓取源加载失败：' + (err.message || '未知错误'));
         toast('抓取源加载失败：' + (err.message || '未知错误'), 'error');
       }
     }
@@ -1426,7 +1701,7 @@
       info.textContent = text;
     }
     if (!filtered.length) {
-      tbody.innerHTML = emptyRow(13, list.length ? '没有符合筛选条件的抓取源' : '暂无抓取源');
+      tbody.innerHTML = emptyRow(15, list.length ? '没有符合筛选条件的抓取源' : '暂无抓取源');
       return;
     }
     tbody.innerHTML = filtered.map(sourceRowHtml).join('');
@@ -1452,6 +1727,20 @@
     var parserCell = (parser
       ? '<span class="tag tag-parser" title="' + esc(parserMeta ? parserMeta.hint : parser) + '">' + esc(parser) + '</span>'
       : '<span class="faint">--</span>') + metadataTag;
+    var fetchInfo = item.fetch && typeof item.fetch === 'object' ? item.fetch : {};
+    var fetchAt = fetchInfo.last_at ? fmtTime(fetchInfo.last_at) : '--';
+    var fetchTip = fetchInfo.last_at
+      ? ' title="上次抓取 ' + esc(isNum(fetchInfo.last_count) ? String(toNum(fetchInfo.last_count)) : '--') +
+        ' 条 · 触发方式 ' + esc(sourceTriggerLabel(fetchInfo.trigger)) + '"'
+      : '';
+    /* 抓取数量：完整数字（不分组、不截断），空值 --；悬停显示最近抓取时间与触发方式 */
+    var fetchCount = toNum(fetchInfo.last_count);
+    var hasFetchCount = !!(fetchInfo.last_at || (isFinite(fetchCount) && fetchCount > 0));
+    var fetchCountText = hasFetchCount && isFinite(fetchCount) ? String(fetchCount) : '--';
+    var fetchCountTip = hasFetchCount
+      ? ' title="上次抓取：' + esc(fetchInfo.last_at ? fmtTime(fetchInfo.last_at) : '--') +
+        ' · ' + esc(sourceTriggerLabel(fetchInfo.trigger)) + '"'
+      : '';
     var urls = Array.isArray(item.urls) ? item.urls : [];
     var pages = toNum(item.pages);
     var urlCell = urls.length ? fmtNum(urls.length) : '<span class="faint">未配置</span>';
@@ -1470,12 +1759,14 @@
       '<td class="nowrap"' + urlTip + '>' + urlCell + '</td>' +
       '<td><label class="switch"><input type="checkbox" data-action="toggle" ' + (item.enabled ? 'checked' : '') + '><span class="slider"></span></label></td>' +
       '<td class="nowrap">' + esc(fmtTime(stats.last_check)) + '</td>' +
+      '<td class="nowrap"' + fetchTip + '>' + esc(fetchAt) + '</td>' +
+      '<td class="nowrap"' + fetchCountTip + '>' + esc(fetchCountText) + '</td>' +
       '<td class="nowrap">' + fmtNum(stats.count) + ' / ' + fmtNum(stats.valid) + '</td>' +
       '<td class="nowrap">' + fmtDur(stats.duration_ms) + '</td>' +
       '<td class="nowrap">' + (isFinite(rate) ? fmtPct(rate) : '--') + '</td>' +
       '<td class="nowrap">' + fmtNum(stats.consecutive_failures === undefined ? 0 : stats.consecutive_failures) + '</td>' +
       '<td class="col-actions"><div class="table-actions">' +
-      '<button type="button" class="btn btn-xs" data-action="test">检测</button>' +
+      '<button type="button" class="btn btn-xs" data-action="test" title="试抓该源并统计条数/合法率，不写入代理池；「立即抓取」才是全量抓取并校验入池">检测可用性</button>' +
       '<button type="button" class="btn btn-xs btn-ghost" data-action="edit" title="' + esc(metaText ? '编辑（解析方式：' + metaText + '）' : '编辑') + '">编辑</button>' +
       (builtin
         ? '<button type="button" class="btn btn-xs btn-ghost" data-action="reset" title="把该内置源恢复为默认种子配置">恢复默认</button>'
@@ -2590,6 +2881,12 @@
 
   function enterProxies() {
     syncProxyControls();
+    if (!state.sources) {
+      /* 来源列需要抓取源 label 映射；失败静默，不阻塞代理表格 */
+      loadSources({ quiet: true }).then(function () {
+        if (state.proxies.data) renderProxyTable();
+      }).catch(function () {});
+    }
     loadProxies();
   }
 
@@ -2652,7 +2949,39 @@
     }
   }
 
-  function proxyRowHtml(item) {
+  /* 抓取源 name -> label 映射（label 为空回退 name） */
+  function buildSourceLabelMap() {
+    var map = {};
+    var list = (state.sources && Array.isArray(state.sources.sources)) ? state.sources.sources : [];
+    list.forEach(function (item) {
+      if (!item || !item.name) return;
+      map[String(item.name)] = item.label ? String(item.label) : String(item.name);
+    });
+    return map;
+  }
+
+  /* 来源列：显示抓取源 label（多个用 " / " 连接），title 保留原始名称列表 */
+  function proxySourceCell(source, labelMap) {
+    labelMap = labelMap || {};
+    var names = [];
+    if (Array.isArray(source)) {
+      source.forEach(function (item) {
+        if (item === null || item === undefined) return;
+        var text = String(item).trim();
+        if (text) names.push(text);
+      });
+    } else if (source !== null && source !== undefined) {
+      String(source).split('/').forEach(function (item) {
+        var text = item.trim();
+        if (text) names.push(text);
+      });
+    }
+    if (!names.length) return '<td>--</td>';
+    var labels = names.map(function (name) { return labelMap[name] || name; });
+    return '<td title="' + esc(names.join(' / ')) + '">' + esc(labels.join(' / ')) + '</td>';
+  }
+
+  function proxyRowHtml(item, labelMap) {
     item = item || {};
     var proxy = dash(item.proxy);
     var statusHtml;
@@ -2664,7 +2993,7 @@
       '<td>' + esc(proxyTypeText(item.proxy_type)) + '</td>' +
       '<td>' + esc(dash(item.region)) + '</td>' +
       '<td>' + esc(anonLabel(item.anonymous)) + '</td>' +
-      '<td>' + esc(dash(item.source)) + '</td>' +
+      proxySourceCell(item.source, labelMap) +
       '<td class="nowrap">' + fmtNum(item.fail_count) + '</td>' +
       '<td class="nowrap">' + fmtNum(item.check_count) + '</td>' +
       '<td>' + statusHtml + '</td>' +
@@ -2690,7 +3019,8 @@
       tbody.innerHTML = emptyRow(10, '暂无代理数据');
       return;
     }
-    tbody.innerHTML = items.map(proxyRowHtml).join('');
+    var labelMap = buildSourceLabelMap();
+    tbody.innerHTML = items.map(function (item) { return proxyRowHtml(item, labelMap); }).join('');
   }
 
   function pageBtnHtml(pageNumber, current) {

@@ -1,4 +1,4 @@
-# ProxyPool · 爬虫代理 IP 池（v3.2 管理后台 + 配置化抓取源 + 离线地区库增强版）
+# ProxyPool · 爬虫代理 IP 池（v3.2.1 管理后台 + 配置化抓取源 + 离线地区库增强版）
 
 本仓库 [jin-ting2520/proxy_pool_new](https://github.com/jin-ting2520/proxy_pool_new) 基于 [jhao104/proxy_pool](https://github.com/jhao104/proxy_pool) 二次开发并持续维护增强：在原有「抓取 → 校验 → 入池 → 提供 API」的基础上，持续补充**可视化管理后台**、**抓取源可用性检测与配置化**、**实时配置**、**指标统计与图表**、**健康检查/Prometheus 指标**、**可视化 API 门户**等能力。
 
@@ -122,7 +122,8 @@ TABLE_NAME=use_proxy
 | `SOURCE_CHECK_ENABLED` / `_INTERVAL` / `_TIMEOUT` / `_CONCURRENCY` | true / 180 分钟 / 60 秒 / 3 | 抓取源可用性检测 |
 | `SOURCE_AUTO_DISABLE_THRESHOLD` / `SOURCE_MIN_VALID` | 0（不自动禁用） / 1 | 连续失败自动禁用 / 可用判定阈值 |
 | `SOURCE_ALLOW_PRIVATE_URL` | false | 是否允许自定义源访问内网（SSRF 防护） |
-| `FETCH_SOURCE_CONCURRENCY` / `FETCH_MAX_PROXIES_PER_SOURCE` | 5 / 2000 | 单源 URL 并发 / 单源单轮保留上限 |
+| `FETCH_SOURCE_CONCURRENCY` / `FETCH_MAX_PROXIES_PER_SOURCE` | 5 / 0（不限量） | 单源 URL 并发 / 单源单轮保留上限（0=不限量） |
+| `SOURCE_CHECK_MAX_PROXIES` | 0（不限量） | 单源检测样本量（0=全量，展示真实抓取数量） |
 | `CHECK_USE_EXISTING_TYPES` | true | 已分类代理只复检已有类型（加快检测） |
 | `REGION_PROVIDERS` | 百度→pconline→ip-api→ip2region-xdb | 地区查询服务链（JSON，可按顺序/主备/批量/代理配置） |
 | `REGION_XDB_ENABLED` / `REGION_XDB_PATH` | true / data/ip2region_v4.xdb | ip2region 离线地区库开关/路径（第四降级） |
@@ -284,7 +285,7 @@ test/          测试
 # 兼容旧版的手写测试
 python test.py
 
-# 单元/集成测试套件（492 个用例，使用本机 Redis 的 4 号库隔离，运行前请确保 Redis 可用）
+# 单元/集成测试套件（499 个用例，使用本机 Redis 的 4 号库隔离，运行前请确保 Redis 可用）
 python -m unittest discover -s test -p "test_*.py" -v
 ```
 

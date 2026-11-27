@@ -1,4 +1,4 @@
-# ProxyPool 管理后台 API 契约（v3.2；兼容 v3.0/v3.1）
+# ProxyPool 管理后台 API 契约（v3.2.1；兼容 v3.0/v3.1）
 
 > 本文件是前后端并行开发的**唯一接口契约**。前端（`templates/admin.html` + `static/admin/*`）必须严格按照本契约调用接口；后端实现与本契约保持一致。
 >
@@ -480,3 +480,26 @@ POST /admin/api/sources/<name>/reset
 
 - 修复 ProxyListPlus（`https://list.proxylistplus.com/Fresh-HTTP-Proxy-List-{page}`、`SSL-List-{page}`、`SOCKS-List-{page}`，IP/端口在表格第 2/3 列）；XPath 解析器增加整行文本兜底，列偏移不再直接归零；
 - 新增 xyzsList、stormsiaList、proxyscrapeJson、proxiflyJson；ProxyScrape 升级到 v4 接口；内置源共 **23 个**（默认启用 22 个）。
+
+---
+
+## 12. v3.2.1 变更（2026-11-28）
+
+### 12.1 最近任务 / 状态
+
+- `GET /admin/api/overview` 新增 `tasks`：最近 10 个手动任务，**按创建时间倒序**；每项字段：
+  `task_id, command, state(queued/running/done/failed/expired), created_at, created_epoch, started_at, finished_at, error, result`（result 已精简为 fetched/saved/checked/alive/removed/resolved/failed/duration_ms 等）。
+- 新增 `GET /admin/api/actions/tasks?limit=20`：返回最近任务列表（默认 20，1~100）。
+- 前端轮询：抓取任务超时上限提高到 4 小时（其它任务 30~60 分钟），超时不再判定为「已过期」，而是标记「后台运行」并交给 overview.tasks 展示最终状态。
+
+### 12.2 抓取源展示最近抓取
+
+- `GET /admin/api/sources` 每个源新增 `fetch` 对象：
+  `{"last_at": "2026-11-28 01:23:00", "last_count": 12489, "run_epoch": 1795800180.0, "trigger": "manual"}`
+  （取自 `stats:fetch` 抓取运行历史，表示最近一次全量抓取该源的真实条数，不截断）。
+- 单源检测样本量 `SOURCE_CHECK_MAX_PROXIES` 默认改为 `0`（不限量），源检测统计的 `count/valid` 为全量；仍可设置正数只统计前 N 条。
+
+### 12.3 语义说明
+
+- 抓取源操作列「检测可用性」= 试抓该源并统计条数/合法率，**不写入代理池**；
+- 顶栏/概览「立即抓取」/「抓取」= 从全部启用源全量抓取 + 校验 + 入池。

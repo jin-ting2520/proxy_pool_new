@@ -502,9 +502,11 @@ def runScheduler():
         logger=log,
     )
 
-    # 清理上次运行遗留的命令
+    # 清理上次运行遗留的命令；上次进程中断留下的 running 任务标记为失败
     try:
-        Control().expire_stale()
+        control = Control()
+        control.recover_interrupted()
+        control.expire_stale()
     except Exception as exc:
         log.warning("清理历史命令失败: %s", exc)
 
