@@ -192,8 +192,8 @@ ANONYMITY_URLS = [
     "http://api.ipify.org?format=json",
 ]
 
-# 匿名检测单次请求超时（秒）
-ANONYMITY_TIMEOUT = 6
+# 匿名检测单次请求超时（秒，失败快速切换下一个回显端点）
+ANONYMITY_TIMEOUT = 4
 
 # 单个代理匿名检测总时间预算（秒），超时即跳过，避免回填任务被慢代理拖死
 ANONYMITY_TOTAL_TIMEOUT = 12
@@ -207,8 +207,8 @@ ANONYMITY_BACKFILL_ENABLED = True
 # 匿名级别回填任务间隔（分钟）
 ANONYMITY_BACKFILL_INTERVAL = 10
 
-# 每轮匿名级别回填处理的代理数量
-ANONYMITY_BACKFILL_BATCH = 60
+# 每轮匿名级别回填处理的代理数量（30 并发，约 4-6 分钟/轮）
+ANONYMITY_BACKFILL_BATCH = 600
 
 # ############# 统计与图表 #################
 # 统计数据保留天数（趋势图/历史记录）

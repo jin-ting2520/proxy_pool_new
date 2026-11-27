@@ -188,7 +188,7 @@ CONFIG_SCHEMA = [
     {"key": "ANONYMITY_BACKFILL_INTERVAL", "label": "匿名回填间隔(分钟)", "group": "anonymity", "type": "int",
      "min": 1, "max": 1440, "description": "匿名级别回填任务执行间隔"},
     {"key": "ANONYMITY_BACKFILL_BATCH", "label": "匿名回填批量", "group": "anonymity", "type": "int",
-     "min": 1, "max": 500, "description": "每轮回填处理的代理数量"},
+     "min": 1, "max": 2000, "description": "每轮回填处理的代理数量（30 并发）"},
 
     # ---------------- API 门户与公共接口开关 ----------------
     {"key": "API_PORTAL_ENABLED", "label": "启用 API 门户", "group": "api", "type": "bool",

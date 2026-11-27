@@ -344,7 +344,7 @@ class V31ConfigTest(ConfigTestBase):
             "REGION_BACKFILL_INTERVAL": ("int", 1, 1440),
             "ANONYMITY_TIMEOUT": ("int", 1, 60),
             "ANONYMITY_RECHECK_DAYS": ("int", 0, 365),
-            "ANONYMITY_BACKFILL_BATCH": ("int", 1, 500),
+            "ANONYMITY_BACKFILL_BATCH": ("int", 1, 2000),
             "API_PORTAL_ENABLED": ("bool", None, None),
             "API_PORTAL_TITLE": ("string", None, None),
             "API_PORTAL_CUSTOM": ("json", None, None),

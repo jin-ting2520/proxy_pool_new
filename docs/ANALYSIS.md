@@ -485,3 +485,16 @@ v3.1：匿名检测支持 HTTP/SOCKS4/SOCKS5 连接器；回显接口可配置�
 - `socks4/5` 与 `socks4tohttps/socks5tohttps` 同理，依赖基础类型检测结果。
 
 可改进点（未破坏兼容，v3.1 仅文档与查询能力增强）：① 类型命名易混淆，建议前端展示中文化（已在 API 门户/管理后台提供中文说明）；② 支持 `type=http,socks5` 逗号多选，便于按能力族筛选；③ 多类型代理会出现在多个单类型查询结果中，统计口径按「能力计数」而非「代理数」理解。
+
+### 10.5 独立验证发现并已修复的缺陷（v3.1 发布前）
+
+| 级别 | 缺陷 | 修复 |
+| --- | --- | --- |
+| P1 | 端口正则缺少 4 位段（`[1-5]\d{3}` 后直接跟 3 位段），`8080/8888/9090` 被截成 `808/888/909`，污染代理池 | 统一修正 `fetcher/sourceFetcher.py`、`fetcher/sourceMeta.py`、`fetcher/dynamicFetcher.py`、`helper/sourceChecker.py` 的端口正则为「5 位 → 4 位 → 3 位」降序并加 `(?![0-9])` 边界（与 `helper/validator.py` 一致） |
+| P2 | ReDoS 启发式漏判 `(a|a?)+`；`follow.link_regex` 未经 ReDoS/长度校验 | 新增「含交替的捕获组 + 无界量词」规则；`follow.link_regex` 复用 `_validate_regex`，错误字段定位 `follow` |
+| P2 | quickjs 存在时 `proxynova` 的 `atob` 表达式直接 eval 失败、无降级 | `_eval_js` 先还原 `atob(...)` 再 eval，失败回退本地字符串拼接解析（实测 `atob("NDcuMjU0LjM=")` → `47.254.3`） |
+| P3 | `page_start=0` 被 `or 1` 吞掉 | 显式判断 `None`/空串，0 合法 |
+| P3 | `REGION_CACHE_DAYS` 只写不读（Redis 地区缓存永不过期） | 读取时校验写入时间戳，过期忽略 |
+| P4 | `API_PORTAL_CUSTOM` 注释示例与校验规则不一致；`Proxy` 构造器未归一化 anonymous | 注释改为 map 形式；构造器统一 `_normalize_anonymous` |
+
+修复后测试套件 **477 用例全部通过**（此前 12 个 skip 的已知缺陷用例自动转为通过）。

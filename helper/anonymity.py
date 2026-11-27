@@ -339,7 +339,7 @@ def backfill_anonymity(limit=None):
     if not bool(conf.anonymityBackfillEnabled):
         return {"checked": 0, "resolved": 0, "failed": 0, "duration_ms": 0, "skipped": True}
     try:
-        limit = int(limit or conf.anonymityBackfillBatch or 60)
+        limit = int(limit or conf.anonymityBackfillBatch or 600)
     except Exception:
         limit = 60
     try:
