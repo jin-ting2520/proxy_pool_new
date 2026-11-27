@@ -281,7 +281,7 @@ BUILTIN_SOURCES = [
         json_ip_field="ip", json_port_field="port",
         metadata={"anonymity_field": "anonymity",
                   "region_fields": ["country", "city"]},
-        use_proxy=True, timeout=40, concurrency=1,
+        use_proxy=True, timeout=40, concurrency=1, max_response_bytes=4 * 1024 * 1024,
     ),
     _source(
         name="proxiflyJson", label="proxifly JSON（元数据）", category="开源列表",
@@ -291,7 +291,7 @@ BUILTIN_SOURCES = [
         json_proxy_field="proxy",
         metadata={"anonymity_field": "anonymity",
                   "region_fields": ["geolocation.country", "geolocation.city"]},
-        use_proxy=True, timeout=60, concurrency=1,
+        use_proxy=True, timeout=60, concurrency=1, max_response_bytes=8 * 1024 * 1024,
     ),
 ]
 

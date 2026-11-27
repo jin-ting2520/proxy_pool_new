@@ -95,6 +95,7 @@ DEFAULT_PARSE_FIELDS = {
     "encoding": "",
     "concurrency": 0,
     "max_items": 0,
+    "max_response_bytes": 0,
     "metadata": {},
 }
 EDITABLE_FIELDS = set(DEFAULT_REQUEST_FIELDS) | set(DEFAULT_PARSE_FIELDS) | {
@@ -494,6 +495,15 @@ class SourceHandler(object):
             if delay < 0 or delay > 10:
                 raise SourceError("delay 必须在 0-10 秒之间", field="delay")
             cleaned["delay"] = round(delay, 2)
+        if "max_response_bytes" in payload:
+            try:
+                max_bytes = int(payload.get("max_response_bytes") or 0)
+            except (TypeError, ValueError):
+                raise SourceError("max_response_bytes 必须是整数", field="max_response_bytes")
+            if max_bytes < 0 or max_bytes > 20 * 1024 * 1024:
+                raise SourceError("max_response_bytes 必须在 0-20971520 之间",
+                                  field="max_response_bytes")
+            cleaned["max_response_bytes"] = max_bytes
         if "metadata" in payload:
             meta = payload.get("metadata")
             if meta in (None, "", "null"):

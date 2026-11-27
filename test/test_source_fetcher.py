@@ -284,6 +284,15 @@ class DoRequestTest(unittest.TestCase):
         text = sf._do_request({"encoding": ""}, "http://example.com", config, session)
         self.assertEqual(len(text), sf.MAX_RESPONSE_BYTES)
 
+    def test_do_request_per_source_max_bytes(self):
+        session = mock.Mock()
+        session.get.return_value = self._fake_response(b"x" * 5000)
+        config = {"method": "GET", "headers": {}, "proxies": None,
+                  "timeout": 10, "verify": False}
+        text = sf._do_request({"encoding": "", "max_response_bytes": 1024},
+                              "http://example.com", config, session)
+        self.assertEqual(len(text), 1024)
+
     def test_do_request_bad_encoding_falls_back(self):
         session = mock.Mock()
         session.get.return_value = self._fake_response("代理".encode("utf-8"), encoding="nope-encoding")

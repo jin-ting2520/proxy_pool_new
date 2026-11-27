@@ -380,8 +380,15 @@ def _do_request(record, url, request_config, session, post_body=None):
                                allow_redirects=True)
     response.raise_for_status()
     raw = response.content or b""
-    if len(raw) > MAX_RESPONSE_BYTES:
-        raw = raw[:MAX_RESPONSE_BYTES]
+    try:
+        max_bytes = int(record.get("max_response_bytes") or 0)
+    except (TypeError, ValueError):
+        max_bytes = 0
+    if max_bytes <= 0:
+        max_bytes = MAX_RESPONSE_BYTES
+    max_bytes = max(1024, min(max_bytes, 20 * 1024 * 1024))
+    if len(raw) > max_bytes:
+        raw = raw[:max_bytes]
     encoding = record.get("encoding") or response.encoding or response.apparent_encoding or "utf-8"
     try:
         return raw.decode(encoding, "replace")

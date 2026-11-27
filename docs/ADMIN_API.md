@@ -454,6 +454,8 @@ POST /admin/api/sources/<name>/reset
 | `region_fields` | string[] | 最多 5 个字段（支持 `geolocation.city` 点号路径），按顺序拼成地区 |
 | `proxy_type_field` | string | 预留：源中协议字段名（当前不预填类型，检测时按实际能力分类） |
 
+另：新增 `max_response_bytes`（整数，0=默认 2MB，1KB~20MB），用于 proxifly 等全量 JSON 大列表源放宽响应截断。
+
 - `GET /admin/api/sources` 返回 `metadata`（默认 `{}`）；`POST/PUT` 接受并校验；`reset` 恢复默认 `{}`；
 - 内置 geonode / proxyscrapeJson / proxiflyJson 已配置 metadata；抓取产出 `{proxy, anonymous?, region?}`，入池时同时写入 `anonymous_time/region_time`（视为刚更新，检测失败不会覆盖）。
 
