@@ -152,6 +152,9 @@ code, pre, .mono { font-family: var(--mono); }
 .btn-block { width: 100%; }
 
 .btn.is-loading { pointer-events: none; }
+/* 禁用按钮外包 span：保证 disabled 状态仍可显示 title tooltip */
+.btn-wrap { display: inline-flex; align-items: center; }
+.btn-wrap .btn:disabled { pointer-events: none; }
 .btn .spinner {
   width: 13px;
   height: 13px;

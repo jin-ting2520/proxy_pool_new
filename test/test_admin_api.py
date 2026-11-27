@@ -363,6 +363,40 @@ class TasksAndSourceFetchTest(AdminApiTestBase):
         self.assertEqual(other["fetch"]["last_at"], "")
 
 
+class SourceFetchActionTest(AdminApiTestBase):
+    def test_fetch_enabled_source(self):
+        self.login()
+        with mock.patch("api.adminApi.Control.enqueue",
+                        return_value={"task_id": "cmd_x", "state": "queued",
+                                      "dedup": False}) as enqueue:
+            data = self.api("/admin/api/sources/ip89/fetch", method="post")["data"]
+        self.assertEqual(data["task_id"], "cmd_x")
+        self.assertEqual(data["command"], "fetch")
+        self.assertEqual(data["source"], "ip89")
+        enqueue.assert_called_once()
+        self.assertEqual(enqueue.call_args.kwargs["params"], {"source": "ip89"})
+
+    def test_fetch_unknown_source(self):
+        self.login()
+        data = self.get_json(self.client.post("/admin/api/sources/no_such_source/fetch",
+                                              headers=self.headers), 404)
+        self.assertEqual(data["code"], "not_found")
+
+    def test_fetch_disabled_source(self):
+        self.login()
+        data = self.get_json(self.client.post("/admin/api/sources/kuaidaili/fetch",
+                                              headers=self.headers), 400)
+        self.assertEqual(data["code"], "source_disabled")
+
+    def test_fetch_scheduler_offline(self):
+        self.login()
+        from helper.control import SchedulerOffline
+        with mock.patch("api.adminApi.Control.enqueue", side_effect=SchedulerOffline):
+            data = self.get_json(self.client.post("/admin/api/sources/ip89/fetch",
+                                                  headers=self.headers), 503)
+        self.assertEqual(data["code"], "scheduler_offline")
+
+
 class ChartsTest(AdminApiTestBase):
     def _seed(self):
         self.seed_proxy("1.2.3.4:8080", proxy_type=["http", "httptohttps"],

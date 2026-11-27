@@ -110,9 +110,9 @@ class Fetcher(object):
         self.conf = ConfigHandler()
         self.source_handler = SourceHandler()
 
-    def _resolve_sources(self):
-        """读取已启用抓取源，解析失败/不存在的方法跳过并告警。"""
-        names = self.conf.fetchers or []
+    def _resolve_sources(self, requested=None):
+        """读取抓取源（默认全部启用源）；requested 指定时只抓这些源。"""
+        names = requested if requested else (self.conf.fetchers or [])
         valid = []
         for name in names:
             try:
@@ -123,11 +123,12 @@ class Fetcher(object):
             valid.append(name)
         return valid
 
-    def run(self, trigger="schedule", limit=None):
+    def run(self, trigger="schedule", limit=None, sources=None):
         """
-        抓取全部已启用源并逐条 yield 通过格式校验的 Proxy。
+        抓取已启用源并逐条 yield 通过格式校验的 Proxy。
         :param trigger: schedule | manual | api
         :param limit: 单源最多抓取条数（联调/测试用），None 不限
+        :param sources: 只抓指定源名列表（按源立即抓取）；None=全部启用源
         """
         started_at = _now()
         started_epoch = time.time()
@@ -135,12 +136,13 @@ class Fetcher(object):
         proxy_sources = {}
         proxy_meta = {}
         proxy_total = Counter()
-        sources = self._resolve_sources()
+        source_list = self._resolve_sources(sources)
 
-        self.log.info("ProxyFetch : start, %s sources enabled", len(sources))
+        self.log.info("ProxyFetch : start, %s sources enabled%s", len(source_list),
+                      " (requested: %s)" % ", ".join(sources) if sources else "")
         threads = []
         per_source_timeout = int(self.conf.fetchSourceTimeout or 180)
-        for name in sources:
+        for name in source_list:
             try:
                 thread = _ThreadFetcher(name, proxy_sources, proxy_total,
                                         limit=limit, timeout=per_source_timeout, log=self.log,

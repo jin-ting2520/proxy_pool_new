@@ -1645,7 +1645,7 @@
     options = options || {};
     var quiet = !!options.quiet;
     var tbody = el('source-tbody');
-    if (tbody && !state.sources && !quiet) tbody.innerHTML = loadingRow(15);
+    if (tbody && !state.sources && !quiet) tbody.innerHTML = loadingRow(14);
     try {
       var result = await api('/sources', { silent: true });
       state.sources = result.data || { sources: [] };
@@ -1653,7 +1653,7 @@
     } catch (err) {
       if (err && err.status === 401) return;
       if (!quiet && !state.sources) {
-        if (tbody) tbody.innerHTML = emptyRow(15, '抓取源加载失败：' + (err.message || '未知错误'));
+        if (tbody) tbody.innerHTML = emptyRow(14, '抓取源加载失败：' + (err.message || '未知错误'));
         toast('抓取源加载失败：' + (err.message || '未知错误'), 'error');
       }
     }
@@ -1701,7 +1701,7 @@
       info.textContent = text;
     }
     if (!filtered.length) {
-      tbody.innerHTML = emptyRow(15, list.length ? '没有符合筛选条件的抓取源' : '暂无抓取源');
+      tbody.innerHTML = emptyRow(14, list.length ? '没有符合筛选条件的抓取源' : '暂无抓取源');
       return;
     }
     tbody.innerHTML = filtered.map(sourceRowHtml).join('');
@@ -1733,14 +1733,10 @@
       ? ' title="上次抓取 ' + esc(isNum(fetchInfo.last_count) ? String(toNum(fetchInfo.last_count)) : '--') +
         ' 条 · 触发方式 ' + esc(sourceTriggerLabel(fetchInfo.trigger)) + '"'
       : '';
-    /* 抓取数量：完整数字（不分组、不截断），空值 --；悬停显示最近抓取时间与触发方式 */
-    var fetchCount = toNum(fetchInfo.last_count);
-    var hasFetchCount = !!(fetchInfo.last_at || (isFinite(fetchCount) && fetchCount > 0));
-    var fetchCountText = hasFetchCount && isFinite(fetchCount) ? String(fetchCount) : '--';
-    var fetchCountTip = hasFetchCount
-      ? ' title="上次抓取：' + esc(fetchInfo.last_at ? fmtTime(fetchInfo.last_at) : '--') +
-        ' · ' + esc(sourceTriggerLabel(fetchInfo.trigger)) + '"'
-      : '';
+    var fetchButton = item.enabled
+      ? '<button type="button" class="btn btn-xs" data-action="fetch" title="立即抓取该源并校验入池（全量抓取 + raw 校验）">立即抓取</button>'
+      : '<span class="btn-wrap" title="该源已禁用，请先启用后再抓取">' +
+        '<button type="button" class="btn btn-xs" data-action="fetch" disabled title="该源已禁用，请先启用后再抓取">立即抓取</button></span>';
     var urls = Array.isArray(item.urls) ? item.urls : [];
     var pages = toNum(item.pages);
     var urlCell = urls.length ? fmtNum(urls.length) : '<span class="faint">未配置</span>';
@@ -1760,13 +1756,13 @@
       '<td><label class="switch"><input type="checkbox" data-action="toggle" ' + (item.enabled ? 'checked' : '') + '><span class="slider"></span></label></td>' +
       '<td class="nowrap">' + esc(fmtTime(stats.last_check)) + '</td>' +
       '<td class="nowrap"' + fetchTip + '>' + esc(fetchAt) + '</td>' +
-      '<td class="nowrap"' + fetchCountTip + '>' + esc(fetchCountText) + '</td>' +
       '<td class="nowrap">' + fmtNum(stats.count) + ' / ' + fmtNum(stats.valid) + '</td>' +
       '<td class="nowrap">' + fmtDur(stats.duration_ms) + '</td>' +
       '<td class="nowrap">' + (isFinite(rate) ? fmtPct(rate) : '--') + '</td>' +
       '<td class="nowrap">' + fmtNum(stats.consecutive_failures === undefined ? 0 : stats.consecutive_failures) + '</td>' +
       '<td class="col-actions"><div class="table-actions">' +
-      '<button type="button" class="btn btn-xs" data-action="test" title="试抓该源并统计条数/合法率，不写入代理池；「立即抓取」才是全量抓取并校验入池">检测可用性</button>' +
+      fetchButton +
+      '<button type="button" class="btn btn-xs btn-ghost" data-action="test" title="试抓该源并统计条数/合法率，不写入代理池；「立即抓取」才是全量抓取并校验入池">检测可用性</button>' +
       '<button type="button" class="btn btn-xs btn-ghost" data-action="edit" title="' + esc(metaText ? '编辑（解析方式：' + metaText + '）' : '编辑') + '">编辑</button>' +
       (builtin
         ? '<button type="button" class="btn btn-xs btn-ghost" data-action="reset" title="把该内置源恢复为默认种子配置">恢复默认</button>'
@@ -1797,6 +1793,31 @@
       if (err && err.status !== 401) toast((err && err.message) || '操作失败', 'error');
     } finally {
       if (input) input.disabled = false;
+    }
+  }
+
+  /* v3.2.2 按源立即抓取：下发 fetch 任务后沿用任务轮询/后台运行逻辑 */
+  async function fetchSourceNow(name, button) {
+    var source = findSource(name);
+    var label = source && source.label ? source.label : name;
+    setBtnLoading(button, true);
+    try {
+      var result = await api('/sources/' + encodeURIComponent(name) + '/fetch', {
+        method: 'POST',
+        silent: true
+      });
+      var data = result.data || {};
+      toast('已开始抓取 ' + label, 'success');
+      if (data.task_id) trackAction(data.task_id, data.command || 'fetch');
+    } catch (err) {
+      if (err && err.status === 401) return;
+      var message = (err && err.message) || '抓取任务下发失败';
+      var code = err && err.payload && err.payload.code;
+      if (code === 'source_disabled') message = (err && err.message) || '该源已禁用，请先启用后再抓取';
+      else if (code === 'scheduler_offline') message = (err && err.message) || '调度器未运行，无法下发抓取任务';
+      toast(message, 'error');
+    } finally {
+      setBtnLoading(button, false);
     }
   }
 
@@ -2536,12 +2557,13 @@
 
   function onSourceTableClick(event) {
     var button = event.target.closest ? event.target.closest('button[data-action]') : null;
-    if (!button) return;
+    if (!button || button.disabled) return;
     var row = button.closest('tr');
     var name = row ? row.getAttribute('data-name') : '';
     if (!name) return;
     var action = button.getAttribute('data-action');
-    if (action === 'test') testSource(name, button);
+    if (action === 'fetch') fetchSourceNow(name, button);
+    else if (action === 'test') testSource(name, button);
     else if (action === 'edit') openSourceForm(findSource(name));
     else if (action === 'reset') resetSource(name, button);
     else if (action === 'delete') deleteSource(name);

@@ -756,6 +756,27 @@ def api_source_test(name):
     return ok(result)
 
 
+@admin_bp.route("/api/sources/<name>/fetch", methods=["POST"])
+def api_source_fetch(name):
+    """按源立即抓取：只抓取指定源并校验入池（v3.2.2）。"""
+    record = SourceHandler().get_source(name)
+    if not record:
+        return fail("抓取源不存在: %s" % name, code="not_found", status=404)
+    if not record.get("enabled"):
+        return fail("抓取源已禁用，请先启用", code="source_disabled", status=400)
+    try:
+        task = Control().enqueue("fetch", params={"source": name},
+                                 requested_by=session.get("user") or "admin")
+    except SchedulerOffline:
+        return fail("调度器未运行，命令无法执行", code="scheduler_offline", status=503)
+    message = "已下发抓取任务：%s" % (record.get("label") or name)
+    if task.get("dedup"):
+        message = "该源已有抓取任务在执行中，已直接复用该任务"
+    return ok({"task_id": task.get("task_id"), "command": "fetch",
+               "state": task.get("state"), "source": name, "dedup": bool(task.get("dedup"))},
+              message=message)
+
+
 @admin_bp.route("/api/sources/check", methods=["POST"])
 def api_source_check():
     body = _json_body()

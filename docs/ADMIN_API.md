@@ -1,4 +1,4 @@
-# ProxyPool 管理后台 API 契约（v3.2.1；兼容 v3.0/v3.1）
+# ProxyPool 管理后台 API 契约（v3.2.2；兼容 v3.0/v3.1）
 
 > 本文件是前后端并行开发的**唯一接口契约**。前端（`templates/admin.html` + `static/admin/*`）必须严格按照本契约调用接口；后端实现与本契约保持一致。
 >
@@ -480,6 +480,17 @@ POST /admin/api/sources/<name>/reset
 
 - 修复 ProxyListPlus（`https://list.proxylistplus.com/Fresh-HTTP-Proxy-List-{page}`、`SSL-List-{page}`、`SOCKS-List-{page}`，IP/端口在表格第 2/3 列）；XPath 解析器增加整行文本兜底，列偏移不再直接归零；
 - 新增 xyzsList、stormsiaList、proxyscrapeJson、proxiflyJson；ProxyScrape 升级到 v4 接口；内置源共 **23 个**（默认启用 22 个）。
+
+---
+
+### 4.3 按源立即抓取（v3.2.2）
+
+`POST /admin/api/sources/<name>/fetch`（登录态 + CSRF，无请求体）
+
+- 只抓取该源并把通过格式校验的代理交给 raw 校验入池；用于管理后台抓取源列表的「立即抓取」按钮。
+- 成功 200：`{"ok": true, "data": {"task_id": "cmd_...", "command": "fetch", "state": "queued", "source": "ip89"}, "message": "已下发抓取任务：89免费代理"}`
+- 错误：源不存在 404 `not_found`；源已禁用 400 `source_disabled`；调度器离线 503 `scheduler_offline`；该源已有抓取任务执行中时返回同一任务并带 `dedup=true`。
+- 任务进度/结果通过 `GET /admin/api/actions/status` 或 `GET /admin/api/actions/tasks` 查询。
 
 ---
 

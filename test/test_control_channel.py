@@ -110,6 +110,20 @@ class OnlineTest(ControlTestBase):
         self.assertTrue(again["dedup"])
         self.assertEqual(self.control.queue_length(), 0)
 
+    def test_dedup_respects_params(self):
+        self.go_online()
+        first = self.control.enqueue(COMMAND_FETCH)
+        same = self.control.enqueue(COMMAND_FETCH)
+        self.assertEqual(first["task_id"], same["task_id"])
+        per_source = self.control.enqueue(COMMAND_FETCH, params={"source": "ip89"})
+        self.assertNotEqual(per_source["task_id"], first["task_id"])
+        self.assertFalse(per_source.get("dedup"))
+        again = self.control.enqueue(COMMAND_FETCH, params={"source": "ip89"})
+        self.assertEqual(per_source["task_id"], again["task_id"])
+        self.assertTrue(again.get("dedup"))
+        other = self.control.enqueue(COMMAND_FETCH, params={"source": "speedxList"})
+        self.assertNotEqual(other["task_id"], per_source["task_id"])
+
     def test_no_dedup_between_commands(self):
         self.go_online()
         fetch = self.control.enqueue(COMMAND_FETCH)

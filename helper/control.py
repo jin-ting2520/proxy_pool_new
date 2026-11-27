@@ -91,14 +91,19 @@ class Control(object):
             raise ValueError("不支持的命令: %s" % command)
         if not self.scheduler_online():
             raise SchedulerOffline()
-        # 幂等：同类型命令已在排队/执行中时直接复用，避免重复排队多轮耗时任务
+        # 幂等：同类型且同参数的命令已在排队/执行中时直接复用，避免重复排队多轮耗时任务
+        # （全局抓取 params={} 与按源抓取 params={"source": name} 视为不同任务）
+        params = params if isinstance(params, dict) else {}
         try:
             for task in (self.store.hgetall_json(TASKS_HASH) or {}).values():
                 if not isinstance(task, dict):
                     continue
-                if task.get("command") == command and task.get("state") in ("queued", "running"):
-                    task["dedup"] = True
-                    return task
+                if task.get("command") != command or task.get("state") not in ("queued", "running"):
+                    continue
+                if (task.get("params") or {}) != params:
+                    continue
+                task["dedup"] = True
+                return task
         except Exception:
             pass
         task_id = "cmd_%s_%s" % (int(time.time() * 1000), uuid.uuid4().hex[:6])

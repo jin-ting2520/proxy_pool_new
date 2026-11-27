@@ -260,6 +260,15 @@ class SeedUpgradeTest(SourceManagerTestBase):
         self.assertIsInstance(self.store.hgetall_json(SOURCES_HASH), dict)
 
 
+class PerSourceFetchResolveTest(SourceManagerTestBase):
+    def test_resolve_requested_sources(self):
+        from helper.fetch import Fetcher
+        fetcher = Fetcher()
+        self.assertEqual(fetcher._resolve_sources(["ip89"]), ["ip89"])
+        self.assertEqual(fetcher._resolve_sources(["no_such_source"]), [])
+        self.assertIn("ip89", fetcher._resolve_sources())
+
+
 class BuiltinEditTest(SourceManagerTestBase):
     def test_update_all_fields(self):
         payload = {

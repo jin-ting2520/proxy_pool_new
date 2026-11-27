@@ -84,8 +84,8 @@ def _format_duration(seconds):
 # ---------------------------------------------------------------------- #
 # 业务任务
 # ---------------------------------------------------------------------- #
-async def run_proxy_fetch(trigger="schedule", limit=None):
-    """抓取一轮代理，并把通过格式校验的代理交给 raw 校验队列。"""
+async def run_proxy_fetch(trigger="schedule", limit=None, sources=None, raise_on_busy=False):
+    """抓取一轮代理（可指定源），并把通过格式校验的代理交给 raw 校验队列。"""
     conf = ConfigHandler()
     store = get_store()
     token = None
@@ -93,7 +93,10 @@ async def run_proxy_fetch(trigger="schedule", limit=None):
         if store.available:
             token = store.acquire_lock(FETCH_LOCK, ttl=4 * 3600)  # 不限量抓取 + raw 校验可能耗时较长
             if token is None:
-                log.info("[%s] ProxyFetch: 已有抓取任务运行中，跳过本次触发(trigger=%s)", _now(), trigger)
+                message = "已有抓取任务运行中，请稍后重试"
+                log.info("[%s] ProxyFetch: %s (trigger=%s)", _now(), message, trigger)
+                if raise_on_busy:
+                    raise RuntimeError(message)
                 return 0
     except Exception:
         token = None
@@ -102,9 +105,9 @@ async def run_proxy_fetch(trigger="schedule", limit=None):
         proxy_queue = asyncio.Queue()
         count = 0
         started = time.time()
-        log.info("[%s] ProxyFetch start (trigger=%s, interval=%s min)",
-                 _now(), trigger, conf.fetchInterval)
-        for proxy in fetcher.run(trigger=trigger, limit=limit):
+        log.info("[%s] ProxyFetch start (trigger=%s, interval=%s min, sources=%s)",
+                 _now(), trigger, conf.fetchInterval, sources or "all")
+        for proxy in fetcher.run(trigger=trigger, limit=limit, sources=sources):
             await proxy_queue.put(proxy)
             count += 1
         log.info("[%s] ProxyFetch collected %s valid-format proxies in %s",
@@ -332,7 +335,13 @@ def run_control_job():
             log.info("[%s] Control: 执行命令 %s (%s)", _now(), command, task_id)
             try:
                 if command == "fetch":
-                    result = {"fetched": asyncio.run(run_proxy_fetch(trigger="manual"))}
+                    params = task.get("params") or {}
+                    source_name = str(params.get("source") or "").strip() or None
+                    fetched = asyncio.run(run_proxy_fetch(
+                        trigger="manual",
+                        sources=[source_name] if source_name else None,
+                        raise_on_busy=True))
+                    result = {"fetched": fetched, "source": source_name or "all"}
                 elif command == "check":
                     result = asyncio.run(run_proxy_check(trigger="manual"))
                 elif command == "source_check":
