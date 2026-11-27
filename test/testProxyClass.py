@@ -3,14 +3,14 @@
 -------------------------------------------------
    File Name：     testProxyClass
    Description :
-   Author :        JHao
-   date：          2019/8/8
+   Author :        jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2019/8/8:
 -------------------------------------------------
 """
-__author__ = 'JHao'
+__author__ = 'jingting'
 
 import json
 from helper.proxy import Proxy

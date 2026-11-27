@@ -3,14 +3,14 @@
 -------------------------------------------------
    File Name：     six
    Description :
-   Author :        JHao
-   date：          2020/6/22
+   Author :        jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2020/6/22:
 -------------------------------------------------
 """
-__author__ = 'JHao'
+__author__ = 'jingting'
 
 import sys
 

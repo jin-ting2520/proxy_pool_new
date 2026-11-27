@@ -1,0 +1,158 @@
+# ProxyPool 部署与运维（v3.0）
+
+本文档记录本项目的 Docker 部署方式、管理后台使用、监控接口与常见运维操作。
+参考部署形态：Debian 12 + Docker Compose，容器名 `proxy_pool_new` / `proxy_pool_redis`，API 端口 5010。
+
+## 1. 目录结构（服务器）
+
+```
+/opt/proxy_pool_new/            # 源码 + 数据（docker compose 项目目录）
+├── .env                        # 部署环境变量（密码/上游代理/端口，勿提交）
+├── docker-compose.yml
+├── redis-data/                 # Redis 持久化数据（AOF）
+├── log/                        # 应用日志（管理后台可在线查看）
+├── api/ fetcher/ handler/ helper/ db/ util/ templates/ static/ docs/
+```
+
+容器：`proxy_pool_new`（API + 调度器，端口 5010）、`proxy_pool_redis`（Redis 7，带密码、AOF 持久化）。
+`start.sh` 同时拉起 API 与调度器；任一进程退出容器退出并由 `restart: unless-stopped` 拉起。
+
+## 2. 首次部署 / 升级
+
+```bash
+cd /opt/proxy_pool_new
+cp .env.example .env    # 修改 REDIS_PASSWORD / ADMIN_PASSWORD / UPSTREAM_PROXIES
+docker compose up -d --build
+docker compose ps
+docker compose logs -f --tail=100
+```
+
+升级代码（本项目采用 bind mount，代码改动重启容器即生效）：
+
+```bash
+cd /opt/proxy_pool_new
+tar czf /root/proxy_pool_backups/backup_$(date +%Y%m%d_%H%M%S).tgz --exclude=redis-data --exclude=.git .
+# 上传新代码后
+docker compose up -d --no-deps proxy_pool
+```
+
+> 注意：`.env` 只在容器**重建**时生效；`setting.py` 默认值修改后需重启进程。
+> 运行期配置（管理后台「实时配置」）写入 Redis，修改后秒级生效、无需重启。
+
+### 2.1 推送 GitHub 并触发重新部署（推荐流程）
+
+日常修改完成后：**提交 → 推送 GitHub → 服务器拉取并重建容器**，一条命令完成：
+
+```bash
+# 本地（脚本位于项目外的 _ops/ 目录，不随仓库发布）
+python _ops/push_and_deploy.py -m "feat: 修改说明"
+```
+
+脚本流程：
+1. 运行单元测试（`--skip-tests` 可跳过）；
+2. `git add -A` → commit → `git push origin main`；
+3. SSH 到服务器执行 `/root/redeploy_proxy_pool.sh`：
+   - `git fetch origin main` + `git reset --hard origin/main`（`.env`、`redis-data/`、`log/` 均在 .gitignore 中，不会被覆盖）；
+   - `docker compose up -d --no-deps --force-recreate proxy_pool`（强制重建应用容器，Redis 容器与数据不动）；
+   - 轮询 `http://127.0.0.1:5010/` 直到服务就绪，失败时打印最近日志并返回非 0；
+4. 本地轮询线上 `/health` 确认部署成功。
+
+也兼容手动方式：
+
+```bash
+git push origin main
+ssh root@<服务器IP> "bash /root/redeploy_proxy_pool.sh"   # 服务器上该脚本需先用上述命令创建一次
+```
+
+> 推送代码到 GitHub 还会触发仓库自带的 GitHub Actions（构建并发布 Docker 镜像、README 的 GitHub Pages），
+> 与服务器部署相互独立；服务器部署不依赖 Actions。
+
+## 3. 配置优先级
+
+```
+管理后台运行期配置（Redis proxy_pool:config）
+        ↓ 覆盖
+环境变量（.env / docker compose environment）
+        ↓ 覆盖
+setting.py 默认值
+```
+
+- `HOST/PORT/DB_CONN/TABLE_NAME/TIMEZONE/SERVER_WORKERS/LOG_LEVEL` 需重启生效；
+- 校验地址、抓取间隔、校验协程数、抓取源检测参数、告警等均支持热更新；
+- 敏感项（管理密码、数据库连接）接口返回时脱敏；密码等运行期值以明文存 Redis，请限制 Redis 访问。
+
+## 4. 管理后台
+
+- 地址：`http://<服务器IP>:5010/admin`
+- 账号密码：`.env` 中 `ADMIN_USERNAME` / `ADMIN_PASSWORD`（首次部署后可在「实时配置」里修改）
+- 功能：概览图表、抓取源管理（启用/新增/编辑/删除/单源检测/批量检测）、实时配置、代理浏览/检测/导出、日志查看、手动触发抓取/存活检测
+- 安全：会话登录 + CSRF + 登录失败限流 + 可选 IP 白名单；`ADMIN_TRUST_PROXY_HEADERS` 仅在可信反向代理后开启
+
+## 5. 监控与健康检查
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /health` | 健康检查：Redis 可用、代理池数量、调度器心跳；失败返回 503 |
+| `GET /metrics` | Prometheus 文本指标（池大小/类型/来源/API 请求/任务耗时/源状态等） |
+| `GET /stats/` | 代理池统计摘要 JSON |
+| `GET /version/` | 版本与运行时长 |
+
+Docker 自带 healthcheck（访问 `/`）。Prometheus 采集示例：
+
+```yaml
+scrape_configs:
+  - job_name: proxy_pool
+    static_configs:
+      - targets: ['<服务器IP>:5010']
+```
+
+## 6. 调度任务
+
+| 任务 | 默认间隔 | 说明 |
+| --- | --- | --- |
+| proxy_fetch | 480 分钟 | 抓取全部已启用抓取源，通过格式校验后交给存活检测 |
+| proxy_check | 120 分钟 | 代理池存活检测，失败超阈值剔除 |
+| proxy_source_check | 180 分钟 | 抓取源可用性检测，可自动禁用连续失败源 |
+| pool_snapshot | 5 分钟 | 池快照，供管理后台趋势图 |
+| heartbeat | 10 秒 | 调度器/服务心跳 |
+| control_loop | 3 秒 | 执行管理后台手动下发的命令 |
+| config_watch | 15 秒 | 配置热更新（间隔/开关实时生效） |
+| maintenance | 6 小时 | 清理过期命令与统计 |
+
+重启后首次任务时间会按上次完成时间延续，不会重启即全量抓取。
+
+## 7. 运维命令
+
+```bash
+# 查看状态 / 日志
+docker compose ps
+docker logs --tail 200 -f proxy_pool_new
+tail -f /opt/proxy_pool_new/log/scheduler.log
+
+# Redis 检查
+docker exec -it proxy_pool_redis redis-cli -a "$(grep REDIS_PASSWORD /opt/proxy_pool_new/.env | cut -d= -f2)" \
+  dbsize
+docker exec -it proxy_pool_redis redis-cli -a "$(grep REDIS_PASSWORD /opt/proxy_pool_new/.env | cut -d= -f2)" \
+  hlen use_proxy
+
+# 进入容器调试
+docker exec -it proxy_pool_new sh
+cd /proxy-pool-new && python proxyPool.py sources     # 源列表与可用性
+cd /proxy-pool-new && python proxyPool.py config      # 当前生效配置
+cd /proxy-pool-new && python proxyPool.py source-check # 立即检测（也可用管理后台）
+```
+
+## 8. 备份与回滚
+
+- Redis 数据：`/opt/proxy_pool_new/redis-data`（AOF）。备份：`tar czf redis_backup.tgz redis-data`
+- 代码/配置备份：见第 2 节；回滚时解压备份并 `docker compose up -d --no-deps proxy_pool`
+- 配置误改：管理后台「实时配置」支持单项/全部恢复默认，或 `POST /admin/api/config/reset`
+
+## 9. 安全清单（上线必查）
+
+- [ ] 修改 `ADMIN_PASSWORD` 为强密码（默认 `admin123` 仅用于本地开发）
+- [ ] `PUBLIC_WRITE_ENABLED=false`：关闭公开 `/delete`、`/cleardb`（生产建议）
+- [ ] 5010 不建议直接暴露公网；如需暴露，前置 nginx + HTTPS + IP 白名单/基础认证
+- [ ] `ADMIN_ALLOW_IPS` 配置管理后台来源 IP（直连时有效；代理后需开 `ADMIN_TRUST_PROXY_HEADERS`）
+- [ ] 定期备份 `redis-data/`；日志按天滚动
+- [ ] 抓取源只添加可信 URL（默认禁止访问内网地址，防 SSRF）

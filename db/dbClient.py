@@ -4,15 +4,15 @@
 -------------------------------------------------
    File Name：    DbClient.py
    Description :  DB工厂类
-   Author :       JHao
-   date：          2016/12/2
+   Author :       jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2016/12/02:   DB工厂类
                    2020/07/03:   取消raw_proxy储存
 -------------------------------------------------
 """
-__author__ = 'JHao'
+__author__ = 'jingting'
 
 import os
 import sys

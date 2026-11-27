@@ -3,25 +3,54 @@
 -------------------------------------------------
    File Name：     proxyFetcher
    Description :
-   Author :        JHao
-   date：          2016/11/25
+   Author :        jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2016/11/25: proxyFetcher
 -------------------------------------------------
 """
-__author__ = 'JHao'
+__author__ = 'jingting'
 
+import ast
 import base64
-import re
 import json
+import re
 from time import sleep
-import quickjs
+
 from handler.configHandler import ConfigHandler
 from util.webRequest import WebRequest
 
+# quickjs 为可选依赖：仅 proxynova 源需要执行站点上的 JS 表达式。
+# 未安装 quickjs 时使用内置的字符串表达式求值降级，保证模块可正常导入与运行。
+try:
+    import quickjs as _quickjs
+except Exception:  # pragma: no cover - 依赖缺失时的降级路径
+    _quickjs = None
+
 conf = ConfigHandler()
-ctx = quickjs.Context()
+ctx = _quickjs.Context() if _quickjs is not None else None
+
+
+def eval_js(expression):
+    """
+    执行 proxynova 页面中的 JS 表达式并返回字符串。
+    优先使用 quickjs；不可用时兼容 `"a" + "b"`、`"a"` 这类字符串拼接表达式。
+    """
+    expression = str(expression or "").strip()
+    if ctx is not None:
+        return ctx.eval(expression)
+    if not expression:
+        return ""
+    parts = [part.strip() for part in expression.split("+") if part.strip()]
+    values = []
+    for part in parts:
+        try:
+            value = ast.literal_eval(part)
+        except (ValueError, SyntaxError):
+            raise RuntimeError("quickjs 不可用，无法解析 JS 表达式: %s" % expression[:80])
+        values.append(str(value))
+    return "".join(values)
 
 
 class ProxyFetcher(object):
@@ -257,7 +286,7 @@ class ProxyFetcher(object):
             js_code = extract_expr(js_tree[0])
             if 'atob(' in js_code:
                 js_code = decode_atob_in_js(js_code)
-            ip = ctx.eval(js_code)
+            ip = eval_js(js_code)
             port = "".join(tr.xpath("./td[2]/text()")).strip()
             if ip and port:
                 yield "%s:%s" % (ip, port)

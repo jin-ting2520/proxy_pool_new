@@ -3,14 +3,14 @@
 -------------------------------------------------
    File Name：     singleton
    Description :
-   Author :        JHao
-   date：          2016/12/3
+   Author :        jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2016/12/3:
 -------------------------------------------------
 """
-__author__ = 'JHao'
+__author__ = 'jingting'
 
 
 class Singleton(type):

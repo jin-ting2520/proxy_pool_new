@@ -1,188 +1,161 @@
-ProxyPool 爬虫代理IP池 优化增强
-=======
+# ProxyPool · 爬虫代理 IP 池（v3.0 管理后台增强版）
 
-### ProxyPool
+基于 [jhao104/proxy_pool](https://github.com/jhao104/proxy_pool) 与 [jin-ting2520/proxy_pool_new](https://github.com/jin-ting2520/proxy_pool_new) 继续维护增强：在原有「抓取 → 校验 → 入池 → 提供 API」的基础上，v3.0 新增**可视化管理后台**、**抓取源可用性检测**、**实时配置**、**指标统计与图表**、**健康检查/Prometheus 指标**等能力。
 
-[原作者项目地址](https://github.com/jhao104/proxy_pool) 感谢jhao104之前项目贡献，因原项目停更，根据自己需求修改了下  
+> 部署运维见 [docs/DEPLOY.md](docs/DEPLOY.md)，项目分析见 [docs/ANALYSIS.md](docs/ANALYSIS.md)，管理 API 契约见 [docs/ADMIN_API.md](docs/ADMIN_API.md)。
 
-修复：  
-&emsp;&emsp;1、去除imp依赖报错  
-&emsp;&emsp;2、代理地区获取失败  
-&emsp;&emsp;3、ProxyValidator中httpTimeOutValidator、httpsTimeOutValidator代理使用错误  
-&emsp;&emsp;4、docker运行时报错，sh: can't open 'start.sh': No such file or directory
+---
 
-新增：  
-&emsp;&emsp;1、随机user_agents列表更新   
-&emsp;&emsp;2、代理源更新，部分代理源需要外网或代理访问   
-&emsp;&emsp;3、新增WebRequest.Session方法，解决简易反爬虫，用于需要传递Cookie才能显示完整内容的网站   
-&emsp;&emsp;4、PROXY_FETCHER列表自动加载，不再需要手动新增，会扫描proxyFetcher.py中的所有方法，所以不用的注释掉   
-&emsp;&emsp;5、重构getCount方法    
-&emsp;&emsp;6、get、pop、all新增返回ip:port列表，对应gettxt、poptxt、alltxt    
-&emsp;&emsp;7、get、pop、all、gettxt、poptxt、alltxt新增查询参数，更便捷    
-&emsp;&emsp;8、获取http代理的匿名级别  
-&emsp;&emsp;9、抓取代理时新增代理选项(setting.py配置)，适合国内用户拉取国外网站  
-&emsp;&emsp;10、新增日志文件配置(setting.py配置)，适合机器硬盘小的用户，可只输出到控制台，不输出到文件  
-&emsp;&emsp;11、新增proxy_type字段，用于标识该代理的类型，去除https字段  
-&emsp;&emsp;12、ProxyValidator代理测试时采用随机user_agent  
-&emsp;&emsp;13、实现socks4/socks5代理的抓取和检测  
-&emsp;&emsp;14、将docker内项目根目录挂载到宿主机  
-&emsp;&emsp;15、count方法修改，新增爬取全部代理数和存活率  
-&emsp;&emsp;16、引入quickjs模块，使其支持js运算  
-&emsp;&emsp;17、重构proxy采集/检查的定时任务逻辑    
-&emsp;&emsp;18、使用异步工作协程和aiohttp重构proxy检测逻辑，大幅度提高检测速度    
+## 一、v3.0 新增能力
 
-```
-结果示例
-/count
-{
-  "count": "2411/378242 有效率：0.64%",
-  "proxy_type": {
-    "http": 1833,
-    "https": 115,
-    "socks4": 1431,
-    "socks4tohttps": 93,
-    "socks5": 1101,
-    "socks5tohttps": 96
-  },
-  "source": {
-    "customProxy01": "2338/374780 有效率：0.62%",
-    "freeProxy02": "98/300 有效率：32.67%",
-    "freeProxy03": "46/228 有效率：20.18%",
-    "freeProxy04": "23/50 有效率：46.00%",
-    "freeProxy05": "58/126 有效率：46.03%",
-    "freeProxy07": "14/300 有效率：4.67%",
-    "freeProxy08": "8/200 有效率：4.00%",
-    "freeProxy09": "34/90 有效率：37.78%",
-    "freeProxy10": "1/280 有效率：0.36%",
-    "freeProxy11": "77/1273 有效率：6.05%",
-    "freeProxy12": "1/175 有效率：0.57%",
-    "freeProxy13": "2/11 有效率：18.18%",
-    "freeProxy14": "20/20 有效率：100.00%",
-    "freeProxy15": "16/20 有效率：80.00%",
-    "freeProxy16": "26/60 有效率：43.33%"
-  }
-}
+| 能力 | 说明 |
+| --- | --- |
+| 🖥 可视化管理后台 | `/admin`：深色主题 SPA（概览 / 抓取源 / 实时配置 / 代理浏览 / 运行日志），登录鉴权 + CSRF + 登录限流 |
+| 🔍 抓取源可用性检测 | 对每个抓取源真实拉取一次，统计条数/耗时/合法率，支持单源检测、批量检测（带进度）、定时检测、连续失败自动禁用 |
+| 🗂 抓取源管理 | 内置源启用/禁用、展示信息与间隔修改；**零代码新增自定义源**（URL + 正则/JSON 解析规则），持久化在 Redis |
+| ⚙️ 实时配置 | 配置中心三层优先级（运行期配置 > 环境变量 > setting.py），管理后台修改秒级生效；分组表单 + 校验 + 恢复默认 |
+| 📊 可视化图表 | 代理池趋势、代理类型/匿名级别/地区分布、来源产出、源健康状态、抓取/存活检测历史、API 请求趋势、抓取源有效数趋势（自研 Canvas 图表库，零外部依赖） |
+| 📈 指标与监控 | `/health` 健康检查、`/metrics` Prometheus 指标、`/stats/` 统计摘要、服务/调度器心跳 |
+| 🎛 任务控制 | 管理后台一键「立即抓取 / 立即检测 / 检测抓取源」，通过 Redis 命令通道下发给调度器；重复命令自动去重 |
+| 🚀 性能优化 | 检测链路 aiohttp 会话/并发优化、region 查询缓存、Redis 读放大消除（池版本号 + 进程内缓存）、抓取内存峰值降低、queue.join 死锁修复、单源抓取超时保护 |
+| 🔐 安全加固 | 管理后台登录/CSRF/IP 白名单/限流、XFF 伪造防护、自定义源 SSRF 防护、可关闭公开写接口、默认密码告警 |
+| 🧰 运维 CLI | `python proxyPool.py fetch / check / source-check / config / sources` |
 
+### 相比上游版本的修复/优化（历史）
 
-/get
-{
-  "anonymous": 2,
-  "check_count": 1,
-  "fail_count": 0,
-  "last_status": true,
-  "last_time": "2025-05-14 05:01:07",
-  "proxy": "123.154.30.68:8085",
-  "proxy_type": [
-    "http"
-  ],
-  "region": "浙江省温州市 联通",
-  "source": "customProxy01"
-}
-```
+- 去除 imp 依赖报错；代理地区获取失败；`ProxyValidator` 中 http/https 超时校验代理使用错误；docker 运行时 `start.sh` 缺失
+- 随机 User-Agent、代理源更新、`WebRequest.Session`（携带 Cookie）、抓取源自动加载、count 重构、txt 接口、查询参数
+- 获取 http 代理匿名级别、抓取代理时可走上游代理、日志文件配置、`proxy_type` 字段、随机 UA 校验、socks4/socks5 抓取与校验
+- docker 挂载、count 存活率统计、quickjs 支持 JS 运算、代理采集/检查定时任务重构、asyncio + aiohttp 异步校验（40w 代理 4~5 天 → 约 4 小时）
 
-## 运行项目
-### Windows中运行需要python版本3.12及以下，3.13部分依赖安装报错。其他系统无要求
-#### 不管哪种方式运行，请提前安装好redis  
+---
 
-### 源代码运行 <br/><br/>
-##### 下载代码:
+## 二、快速开始
 
-* git clone
+### 1. 源码运行
 
 ```bash
-git clone https://github.com/jin-ting2520/proxy_pool_new.git
-```
-
-##### 安装依赖:
-
-```bash
-pip install -r requirements.txt
-```
-
-##### 更新配置:
-
-```python
-# setting.py 为项目配置文件
-
-# 配置API服务
-HOST = "0.0.0.0"               # IP
-PORT = 5000                    # 监听端口
-# 配置数据库
-
-# 修改pwd
-DB_CONN = 'redis://:pwd@127.0.0.1:6379/0'
-
-# 抓取代理时使用的代理是否使用代理
-USE_PROXY = True
-# 抓取代理时使用的代理
-PROXIES = {'http': "http://127.0.0.1:7897", 'https': "http://127.0.0.1:7897"}
-
-# 是否将日志输出到文件
-INPUT_LOG_FILE = True
-# 日志文件保存日期
-LOG_FILE_SAVE_DATE = 1
-```
-
-#### 启动项目:
-
-```bash
-# 启动调度程序
-python proxyPool.py schedule
-
-# 启动webApi服务
-python proxyPool.py server
-
-```
-<br/>
-
-### Docker 运行
-
-```
-# 必须拉取源代码
-git clone https://github.com/jin-ting2520/proxy_pool_new.git
-# 启动之前注意修改setting.py文件中的代理配置以及下方命令中redis的password
-docker run -v $PWD/proxy-pool-new:/proxy-pool-new --env DB_CONN=redis://:password@172.17.0.1:6379/0 -p 5010:5010 --name proxy_pool_new ywtm/proxy_pool_new:latest
-```
-### docker-compose 运行
-
-项目目录下运行: 
-```
 git clone https://github.com/jin-ting2520/proxy_pool_new.git
 cd proxy_pool_new
-# 启动之前注意修改setting.py文件中的代理配置
-docker-compose up -d
+pip install -r requirements.txt       # Windows 建议 Python ≤3.12（quickjs 依赖）
+cp .env.example .env 2>/dev/null || true
+
+# 准备 Redis（示例）
+docker run -d --name redis -p 6379:6379 redis:7-alpine
+
+# 启动 API 服务（含管理后台）
+python proxyPool.py server
+# 另开终端：启动调度器（抓取/校验/源检测/统计）
+python proxyPool.py schedule
 ```
 
-### 使用
+- API：<http://127.0.0.1:5010>
+- 管理后台：<http://127.0.0.1:5010/admin>（默认账号 `admin` / 密码 `admin123`，**请立即修改**）
 
-* Api
+### 2. Docker Compose（推荐）
 
-启动web服务后, 默认配置下会开启 http://127.0.0.1:5010 的api接口服务:
+```bash
+git clone https://github.com/jin-ting2520/proxy_pool_new.git
+cd proxy_pool_new
+cp .env.example .env          # 修改 REDIS_PASSWORD、ADMIN_PASSWORD、UPSTREAM_PROXIES
+docker compose up -d --build
+docker compose logs -f
+```
 
-| api      | method | Description         | params                           |
-|----------| ---- |---------------------|----------------------------------|
-| /        | GET | api介绍               | None                             |
-| /get     | GET | 随机获取一个代理            | 可选参数: 见下表                        |
-| /gettxt  | GET | 随机获取一个代理,ip:port格式  | 可选参数: 见下表 |
-| /pop     | GET | 获取并删除一个代理           | 可选参数: 见下表 |
-| /poptxt  | GET | 获取并删除一个代理,ip:port格式 | 可选参数: 见下表 |
-| /all     | GET | 获取所有代理              | 可选参数: 见下表 |
-| /alltxt  | GET | 获取所有代理,ip:port格式    | 可选参数: 见下表 |
-| /count   | GET | 查看代理数量              | None                             |
-| /delete  | GET | 删除代理                | `?proxy=host:ip`                 |
-| /cleardb | GET | 清空代理                | None                  |  
+### 3. 数据库配置
 
-* 查询可选参数  
+支持 Redis（默认，也是运行期配置/统计/管理后台的必需项）与 SSDB（仅代理池存取）：
 
-| 参数名        | 参数可选值                                                                              | 说明                                                                                                                                                                                                                                        |
-|--------------|------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| type         | http, httptohttps,<br/>https, <br/>socks4,socks4tohttps,<br/>socks5, socks5tohttps | 获取代理类型<br/>http: http代理连接http网站<br/>httptohttps: http代理连接https网站<br/>https: https代理连接https网站<br/>socks4: socks4代理连接http网站<br/>socks4tohttps: socks4代理连接https网站<br/>socks5: socks5代理连接http网站<br/>socks5tohttps: socks5代理连接https网站          |
-| region       | 目前只支持中文 e.g. 香港                                                                    | 代理地区                                                                                                                                                                                                                                      |
-| anonymous    | 0，1，2                                                                              | HTTP代理匿名级别<br/>0（透明代理）<br/>1（匿名代理）<br/>2（高匿代理）                                                                                                                                                                                            |  
+```bash
+DB_CONN=redis://:password@127.0.0.1:6379/0
+TABLE_NAME=use_proxy
+```
 
-* 爬虫使用  
+---
 
-　　如果要在爬虫代码中使用的话， 可以将此api封装成函数直接使用，例如：  
+## 三、配置说明
+
+三层优先级：**管理后台运行期配置 > 环境变量 > `setting.py` 默认值**。管理后台「实时配置」页面按分组展示全部配置项（含说明、默认值、是否需重启、当前来源），支持批量保存与恢复默认。
+
+常用配置（完整列表见 `setting.py` 与后台页面）：
+
+| 配置 | 默认 | 说明 |
+| --- | --- | --- |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | admin / admin123 | 管理后台账号密码（生产务必修改） |
+| `ADMIN_SESSION_HOURS` | 12 | 登录会话有效期 |
+| `ADMIN_ALLOW_IPS` / `ADMIN_TRUST_PROXY_HEADERS` | 空 / false | 后台 IP 白名单；是否信任反代 XFF |
+| `PUBLIC_WRITE_ENABLED` | true | 是否允许公开 `/delete`、`/cleardb`（生产建议 false） |
+| `HOST` / `PORT` / `SERVER_WORKERS` | 0.0.0.0 / 5010 / 4 | API 监听与 gunicorn 进程数（需重启） |
+| `HTTP_URL` / `HTTPS_URL` | httpbin.org/ip | 代理校验目标地址（建议换自建轻量接口） |
+| `WORKERS_NUMBER` / `VERIFY_TIMEOUT` | 100 / 10 | 存活检测并发协程数 / 单代理超时 |
+| `FETCH_INTERVAL` / `CHECK_INTERVAL` | 480 / 120 分钟 | 抓取 / 存活检测间隔 |
+| `FETCH_SOURCE_TIMEOUT` | 180 秒 | 单抓取源本轮最大抓取时长 |
+| `MAX_FAIL_COUNT` / `POOL_SIZE_MIN` | 3 / 100 | 剔除阈值 / 低于该值先触发抓取 |
+| `USE_PROXY` / `PROXIES` | true / `{}` | 抓取时使用的上游代理（JSON） |
+| `SOURCE_CHECK_ENABLED` / `_INTERVAL` / `_TIMEOUT` / `_CONCURRENCY` | true / 180 分钟 / 60 秒 / 3 | 抓取源可用性检测 |
+| `SOURCE_AUTO_DISABLE_THRESHOLD` / `SOURCE_MIN_VALID` | 0（不自动禁用） / 1 | 连续失败自动禁用 / 可用判定阈值 |
+| `SOURCE_ALLOW_PRIVATE_URL` | false | 是否允许自定义源访问内网（SSRF 防护） |
+| `SNAPSHOT_INTERVAL` / `STATS_RETENTION_DAYS` | 5 分钟 / 7 天 | 图表快照间隔 / 统计保留 |
+| `ALERT_ENABLED` / `ALERT_WEBHOOK_URL` | false / 空 | Webhook 告警（池子过小 / 源连续失败） |
+| `INPUT_LOG_FILE` / `LOG_FILE_SAVE_DATE` / `LOG_LEVEL` | true / 1 / INFO | 日志配置 |
+
+> 需要重启生效：`HOST/PORT/DB_CONN/TABLE_NAME/TIMEZONE/SERVER_WORKERS/LOG_LEVEL`；其余秒级热更新。
+
+---
+
+## 四、管理后台
+
+访问 `http://<host>:5010/admin`，登录后：
+
+1. **概览**：池子总量/累计抓取/源健康/API 请求/CPU/内存/Redis 统计卡；池趋势、类型环形、匿名柱状、地区 Top10、源产出、源状态、抓取/检测历史、API 趋势等图表（时间范围 1h/6h/24h/7d/30d）。
+2. **抓取源**：内置 17 个源 + 自定义源列表；状态灯、最近检测、条数/合法数、耗时、成功率、连续失败；启停开关、单源检测、批量检测进度、历史记录、新增/编辑/删除自定义源。
+3. **实时配置**：分组表单，类型感知控件（开关/数字/下拉/JSON/密码），脏字段保存、单项与全部恢复默认。
+4. **代理浏览**：按类型/匿名/地区/关键字筛选、排序分页、单代理实时检测、删除、清空（输入 CLEAR 确认）、导出 CSV/TXT。
+5. **运行日志**：scheduler/checker/fetcher/launcher/api 日志在线查看，支持行数、关键字过滤、自动刷新。
+
+### 自定义抓取源（零代码）
+
+在「抓取源 → 新增」填写：
+
+- `urls`：1~20 个 http(s) 链接（可返回纯文本/JSON）
+- `parser=regex`：正则提取，默认 `ip:port` 正则；有捕获组时取前两组拼 `ip:port`
+- `parser=json`：`json_path` 如 `data.list`（支持数组下标 `a.b.0`），再对字符串按正则/纯文本提取
+- `headers`：自定义请求头（JSON）；`use_proxy`：是否经上游代理访问
+- `interval`：该源建议抓取间隔（0=跟随全局）；`enabled`：是否启用
+
+内置源的抓取逻辑由 `fetcher/proxyFetcher.py` 定义，后台仅可修改启用状态/展示信息/间隔；新增内置源需在 `fetcher/sourceMeta.py` 登记元数据。
+
+---
+
+## 五、公共 API
+
+启动后默认 <http://127.0.0.1:5010>，接口保持旧版兼容：
+
+| API | Method | 说明 | 参数 |
+| --- | --- | --- | --- |
+| `/` | GET | 接口介绍 | None |
+| `/get` | GET | 随机获取一个代理（JSON） | `type` `region` `anonymous` |
+| `/gettxt` | GET | 随机获取一个代理（ip:port 文本） | 同上 |
+| `/pop` | GET | 获取并删除一个代理 | 同上 |
+| `/poptxt` | GET | 获取并删除（文本） | 同上 |
+| `/all` | GET | 获取所有代理 | 同上 |
+| `/alltxt` | GET | 获取所有代理（文本） | 同上 |
+| `/count` | GET | 代理数量/类型/来源/存活率 | None |
+| `/delete` | GET | 删除代理 | `proxy=host:ip` |
+| `/cleardb` | GET | 清空代理池 | None |
+| `/stats` | GET | 统计摘要（类型/匿名/地区 Top10/源健康） | None |
+| `/health` | GET | 健康检查（Redis/池子/调度器），异常 503 | None |
+| `/metrics` | GET | Prometheus 文本指标 | None |
+| `/version` | GET | 版本与运行时长 | None |
+
+查询参数（`/get`、`/pop`、`/all` 等）：
+
+| 参数 | 可选值 | 说明 |
+| --- | --- | --- |
+| `type` | `http` / `httptohttps` / `https` / `socks4` / `socks4tohttps` / `socks5` / `socks5tohttps` | 代理类型 |
+| `region` | 中文，如 `香港` | 代理地区 |
+| `anonymous` | `0` / `1` / `2` | 透明 / 匿名 / 高匿 |
+
 ```python
 import requests
 
@@ -192,57 +165,82 @@ def get_proxy():
 def delete_proxy(proxy):
     requests.get("http://127.0.0.1:5010/delete/?proxy={}".format(proxy))
 
-# your spider code
-
-def getHtml():
-    # ....
-    retry_count = 5
+retry_count = 5
+while retry_count > 0:
     proxy = get_proxy().get("proxy")
-    while retry_count > 0:
-        try:
-            html = requests.get('http://www.example.com', proxies={"http": "http://{}".format(proxy)})
-            # 使用代理访问
-            return html
-        except Exception:
-            retry_count -= 1
-    # 删除代理池中代理
-    delete_proxy(proxy)
-    return None
+    if not proxy:
+        break
+    try:
+        html = requests.get("http://example.com", proxies={"http": "http://{}".format(proxy)}, timeout=5)
+        break
+    except Exception:
+        delete_proxy(proxy)
+        retry_count -= 1
 ```
 
-### 扩展代理
+管理后台接口（`/admin/api/*`，登录态 + CSRF）见 [docs/ADMIN_API.md](docs/ADMIN_API.md)。
 
-　　项目默认包含几个免费的代理获取源，但是免费的毕竟质量有限，所以如果直接运行可能拿到的代理质量不理想。所以，提供了代理获取的扩展方法。
+---
 
-　　添加一个新的代理源方法如下:
+## 六、运维 CLI
 
-* 1、首先在[ProxyFetcher](fetcher/proxyFetcher.py)类中添加自定义的获取代理的静态方法，
-该方法需要以生成器(yield)形式返回`host:ip`格式的代理，例如:
-
-```python
-
-class ProxyFetcher(object):
-    # ....
-
-    # 自定义代理源获取方法
-    @staticmethod
-    def freeProxyCustom1():  # 命名不和已有重复即可
-
-        # 通过某网站或者某接口或某数据库获取代理
-        # 假设你已经拿到了一个代理列表
-        proxies = ["x.x.x.x:3128", "x.x.x.x:80"]
-        for proxy in proxies:
-            yield proxy
-        # 确保每个proxy都是 host:ip正确的格式返回
+```bash
+python proxyPool.py server          # API 服务（含管理后台）
+python proxyPool.py schedule        # 调度器
+python proxyPool.py fetch           # 立即抓取一次（调试用）
+python proxyPool.py check           # 立即存活检测
+python proxyPool.py source-check    # 立即检测抓取源（可 --name 指定）
+python proxyPool.py config          # 打印当前生效配置及来源
+python proxyPool.py sources         # 打印抓取源及可用性
 ```
 
-* 2、添加好方法后，会自动加载，无需配置。  
-　`schedule` 进程会每隔一段时间抓取一次代理，下次抓取时会自动识别调用你定义的方法。
+容器内调试：`docker exec -it proxy_pool_new sh`，然后 `cd /proxy-pool-new && python proxyPool.py sources`。
 
-<br/> 
+---
 
-### 优惠流量卡
-<a href ="https://h5.lot-ml.com/ProductEn/Index/b7e168241f1ef901"><img src="https://dlink.host/1drv/aHR0cHM6Ly8xZHJ2Lm1zL2kvYy83ZjRlNDlmOGFhMzc4ZTM3L0VZalVkY2NsZEpCSWlWMklUbkNNWWtvQmtsNHA4SDV5Q1JRNDhDaEZ0aktoRGc_ZT1UNXFOY0s" height = "400"> ></a>
-<a href ="https://hy.yunhaoka.com/#/pages/micro_store/index?agent_id=00fa48ad87cedd71b967e505d8255dd7"><img src="https://dlink.host/1drv/aHR0cHM6Ly8xZHJ2Lm1zL2kvYy83ZjRlNDlmOGFhMzc4ZTM3L0VTYXpzXy1SaUtwRmh3MDAzVWY3YV9nQncxZDFBNWJCblA0UEtIbWRPMXhlRGc_ZT1hMlhMQXc" height = "400"> ></a>
+## 七、监控接入
 
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: proxy_pool
+    static_configs:
+      - targets: ['<host>:5010']
+```
 
+关键指标：`proxy_pool_size`、`proxy_pool_fetched_total`、`proxy_pool_alive_rate`、`proxy_pool_type_total{type}`、`proxy_pool_source_total{source}`、`proxy_pool_source_check_status{source}`、`proxy_pool_api_requests_total`、`proxy_pool_last_fetch_duration_seconds`、`proxy_pool_scheduler_heartbeat_age_seconds`。
+
+告警：配置 `ALERT_ENABLED=true` + `ALERT_WEBHOOK_URL`，池子低于 `ALERT_POOL_MIN` 或源连续失败达到 `ALERT_SOURCE_FAIL_COUNT` 时推送 JSON（兼容企业微信/钉钉/飞书机器人）。
+
+---
+
+## 八、目录结构
+
+```
+api/           公共 API（proxyApi.py）、管理后台 API（adminApi.py）
+fetcher/       内置抓取源（proxyFetcher.py）、源元数据（sourceMeta.py）、自定义源抓取器（dynamicFetcher.py）
+handler/       配置中心（configHandler.py）、抓取源注册表（sourceHandler.py）、代理 CRUD、鉴权、日志
+helper/        调度器、抓取、存活检测、源检测、统计、控制通道、告警、启动器
+db/            DB 工厂 + Redis/SSDB 客户端 + 运行时 KV 封装（kvStore.py）
+util/          WebRequest、单例、LazyProperty 等工具
+templates/     管理后台 HTML（admin.html）
+static/admin/  管理后台样式与脚本（admin.css / charts.js / admin.js）
+docs/          部署、管理 API 契约、项目分析
+test/          测试
+```
+
+## 九、测试
+
+```bash
+# 兼容旧版的手写测试
+python test.py
+
+# 单元/集成测试套件（258 个用例，使用本机 Redis 的 4 号库隔离，运行前请确保 Redis 可用）
+python -m unittest discover -s test -p "test_*.py" -v
+```
+
+测试覆盖：配置中心、抓取源注册表、抓取源检测、命令通道、统计模块、管理后台 API、公共 API、前端契约、Redis 池缓存、缺陷回归，详见 [test/README.md](test/README.md)。
+
+## 十、License
+
+[MIT](LICENSE)

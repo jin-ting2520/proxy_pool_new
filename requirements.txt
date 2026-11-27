@@ -2,9 +2,9 @@ requests[socks]
 gunicorn
 lxml
 redis
-APScheduler
+APScheduler>=3.10,<4
 click
-Flask
+Flask>=3.0,<4
 werkzeug
 quickjs
 aiohttp

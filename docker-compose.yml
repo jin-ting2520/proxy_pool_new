@@ -1,16 +1,57 @@
-version: '2'
+# ProxyPool v3.0 生产部署（Docker Compose）
+# 使用前：cp .env.example .env 并修改密码等配置
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: proxy_pool_redis
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}", "--appendonly", "yes"]
+    volumes:
+      - ./redis-data:/data
+    networks:
+      - proxy_pool_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   proxy_pool:
     build: .
-    container_name: proxy_pool
+    image: proxy_pool_new:latest
+    container_name: proxy_pool_new
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-5010}:5010"
+    environment:
+      DB_CONN: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      TZ: "Asia/Shanghai"
+      # 管理后台账号密码（首次启动后可在管理后台「实时配置」里修改）
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-admin123}"
+      ADMIN_ALLOW_IPS: "${ADMIN_ALLOW_IPS:-}"
+      # 管理后台会话签名密钥（多 worker 必须一致；不配置则自动生成并持久化到 Redis）
+      SECRET_KEY: "${SECRET_KEY:-}"
+      # 抓取时使用的上游代理（JSON），例如 {"http":"http://1.2.3.4:7890","https":"http://1.2.3.4:7890"}
+      PROXIES: "${UPSTREAM_PROXIES:-}"
+      USE_PROXY: "${USE_UPSTREAM_PROXY:-false}"
+      # 是否允许公开接口执行 /delete、/cleardb（建议 false，仅用管理后台操作）
+      PUBLIC_WRITE_ENABLED: "${PUBLIC_WRITE_ENABLED:-false}"
     volumes:
       - ./:/proxy-pool-new
-    ports:
-      - "5010:5010"
-    links:
-      - proxy_redis
-    environment:
-      DB_CONN: "redis://@proxy_redis:6379/0"
-  proxy_redis:
-    image: "redis"
-    container_name: proxy_redis
+    networks:
+      - proxy_pool_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5010/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+networks:
+  proxy_pool_net:
+    driver: bridge

@@ -3,14 +3,14 @@
 -------------------------------------------------
    File Name：     testProxyFetcher
    Description :
-   Author :        JHao
-   date：          2020/6/23
+   Author :        jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2020/6/23:
 -------------------------------------------------
 """
-__author__ = 'JHao'
+__author__ = 'jingting'
 
 from fetcher.proxyFetcher import ProxyFetcher
 from handler.configHandler import ConfigHandler

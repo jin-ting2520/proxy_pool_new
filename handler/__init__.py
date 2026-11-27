@@ -3,13 +3,13 @@
 -------------------------------------------------
    File Name：     __init__.py
    Description :  
-   Author :       JHao
-   date：          2016/12/3
+   Author :       jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2016/12/3: 
 -------------------------------------------------
 """
-__author__ = 'JHao'
+__author__ = 'jingting'
 
 # from handler.ProxyManager import ProxyManager

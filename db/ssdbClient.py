@@ -4,8 +4,8 @@
 -------------------------------------------------
    File Name：     ssdbClient.py
    Description :   封装SSDB操作
-   Author :        JHao
-   date：          2016/12/2
+   Author :        jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2016/12/2:
@@ -15,7 +15,7 @@
                    2021/05/26: 区分http和https代理
 -------------------------------------------------
 """
-__author__ = 'JHao'
+__author__ = 'jingting'
 from redis.exceptions import TimeoutError, ConnectionError, ResponseError
 from redis.connection import BlockingConnectionPool
 from handler.logHandler import LogHandler

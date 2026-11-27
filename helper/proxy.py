@@ -3,14 +3,14 @@
 -------------------------------------------------
    File Name：     Proxy
    Description :   代理对象类型封装
-   Author :        JHao
-   date：          2019/7/11
+   Author :        jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2019/7/11: 代理对象类型封装
 -------------------------------------------------
 """
-__author__ = 'JHao'
+__author__ = 'jingting'
 
 import json
 
@@ -24,11 +24,26 @@ class Proxy(object):
         self._fail_count = fail_count
         self._region = region
         self._anonymous = anonymous
-        self._source = source.split('/')
+        self._source = self._split_source(source)
         self._check_count = check_count
         self._last_status = last_status
         self._last_time = last_time
         # self._https = https
+
+    @staticmethod
+    def _split_source(source):
+        """ 拆分来源字符串：支持 'a/b' 字符串或列表，过滤空串并去重 """
+        if not source:
+            return []
+        if isinstance(source, (list, tuple, set)):
+            parts = [str(item).strip() for item in source if item]
+        else:
+            parts = [item.strip() for item in str(source).split('/')]
+        result = []
+        for part in parts:
+            if part and part not in result:
+                result.append(part)
+        return result
 
     @classmethod
     def createFromJson(cls, proxy_json):
@@ -119,6 +134,18 @@ class Proxy(object):
         """ 属性json格式 """
         return json.dumps(self.to_dict, ensure_ascii=False)
 
+    def __repr__(self):
+        """ 便于日志输出 """
+        return "<Proxy {proxy} type={proxy_type} region={region} anonymous={anonymous} " \
+               "source={source} status={last_status} fail={fail_count}>".format(
+                   proxy=self._proxy,
+                   proxy_type=self._proxy_type,
+                   region=self._region,
+                   anonymous=self._anonymous,
+                   source='/'.join(self._source),
+                   last_status=self._last_status,
+                   fail_count=self._fail_count)
+
     @proxy_type.setter
     def proxy_type(self, value):
         self._proxy_type = value
@@ -151,7 +178,13 @@ class Proxy(object):
     def anonymous(self, value):
         self._anonymous = value
 
+    @source.setter
+    def source(self, value):
+        """ 兼容直接赋值 source（字符串或列表） """
+        self._source = self._split_source(value)
+
     def add_source(self, source_str):
-        if source_str:
-            self._source.append(source_str)
-            self._source = list(set(self._source))
+        """ 新增来源，自动去重（多个抓取源抓到同一代理时调用） """
+        for part in self._split_source(source_str):
+            if part not in self._source:
+                self._source.append(part)

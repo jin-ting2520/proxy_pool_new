@@ -3,14 +3,14 @@
 -------------------------------------------------
    File Name：     testProxyValidator
    Description :
-   Author :        JHao
-   date：          2021/5/25
+   Author :        jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2021/5/25:
 -------------------------------------------------
 """
-__author__ = 'JHao'
+__author__ = 'jingting'
 
 from helper.validator import ProxyValidator
 

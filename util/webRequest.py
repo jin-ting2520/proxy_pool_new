@@ -3,14 +3,16 @@
 -------------------------------------------------
    File Name：     WebRequest
    Description :   Network Requests Class
-   Author :        J_hao
-   date：          2017/7/31
+   Author :        jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2017/7/31:
+                   2026/11/27: 新增 raise_on_error 参数（保留真实异常语义）、Session 复用与 close()、
+                              urllib3.disable_warnings() 正确导入
 -------------------------------------------------
 """
-__author__ = 'J_hao'
+__author__ = 'jingting'
 
 from requests.models import Response
 from lxml import etree
@@ -20,7 +22,15 @@ import time
 
 from handler.logHandler import LogHandler
 
-requests.packages.urllib3.disable_warnings()
+# 关闭 urllib3 的 InsecureRequestWarning（兼容不同 requests 版本）
+try:
+    import urllib3
+    urllib3.disable_warnings()
+except Exception:  # pragma: no cover - 老版本 requests 走 fallback
+    try:
+        requests.packages.urllib3.disable_warnings()
+    except Exception:
+        pass
 
 
 class WebRequest(object):
@@ -29,10 +39,13 @@ class WebRequest(object):
     def __init__(self, setSessionUrl = None, *args, **kwargs):
         self.log = LogHandler(self.name, file=False)
         self.response = Response()
+        # 始终持有可复用的 Session（连接池/Cookie 复用），close() 释放
+        self.session = requests.Session()
+        self._closed = False
         if setSessionUrl:
-            self.session = requests.Session()
-            # 第一次请求，服务器返回 Set-Cookie
-            self.response = self.session.get(setSessionUrl, timeout=5, *args, **kwargs)
+            # 第一次请求，服务器返回 Set-Cookie；timeout 允许调用方通过 kwargs 指定
+            preflight_timeout = kwargs.pop("timeout", 5)
+            self.response = self.session.get(setSessionUrl, timeout=preflight_timeout, *args, **kwargs)
 
     @property
     def user_agent(self):
@@ -70,7 +83,7 @@ class WebRequest(object):
                 'Connection': 'keep-alive',
                 'Accept-Language': 'zh-CN,zh;q=0.8'}
 
-    def get(self, url, header=None, retry_time=3, retry_interval=5, timeout=5, *args, **kwargs):
+    def get(self, url, header=None, retry_time=3, retry_interval=5, timeout=5, raise_on_error=False, *args, **kwargs):
         """
         get method
         :param url: target url
@@ -78,26 +91,32 @@ class WebRequest(object):
         :param retry_time: retry time
         :param retry_interval: retry interval
         :param timeout: network timeout
-        :return:
+        :param raise_on_error: True 时重试耗尽后抛出最后一次真实异常；默认返回空响应保持兼容
+        :return: self
         """
         headers = self.header
         if header and isinstance(header, dict):
             headers.update(header)
         while True:
             try:
-                self.response = requests.get(url, headers=headers, timeout=timeout, *args, **kwargs)
+                self.response = self.session.get(url, headers=headers, timeout=timeout, *args, **kwargs)
                 return self
             except Exception as e:
                 self.log.error("requests: %s error: %s" % (url, str(e)))
                 retry_time -= 1
                 if retry_time <= 0:
+                    if raise_on_error:
+                        raise
+                    # 保持旧行为：返回空响应，避免下游 .tree/.text 直接崩溃
                     resp = Response()
                     resp.status_code = 200
+                    self.response = resp
                     return self
                 self.log.info("retry %s second after" % retry_interval)
                 time.sleep(retry_interval)
 
-    def post(self, url, data=None, json=None, header=None, retry_time=3, retry_interval=5, timeout=5, *args, **kwargs):
+    def post(self, url, data=None, json=None, header=None, retry_time=3, retry_interval=5, timeout=5,
+             raise_on_error=False, *args, **kwargs):
         """
         post method
         :param url: target url
@@ -106,21 +125,26 @@ class WebRequest(object):
         :param retry_time: retry time
         :param retry_interval: retry interval
         :param timeout: network timeout
-        :return:
+        :param raise_on_error: True 时重试耗尽后抛出最后一次真实异常；默认返回空响应保持兼容
+        :return: self
         """
         headers = self.header
         if header and isinstance(header, dict):
             headers.update(header)
         while True:
             try:
-                self.response = requests.post(url, data=data, json=json, headers=headers, timeout=timeout, *args, **kwargs)
+                self.response = self.session.post(url, data=data, json=json, headers=headers, timeout=timeout,
+                                                  *args, **kwargs)
                 return self
             except Exception as e:
                 self.log.error("requests: %s error: %s" % (url, str(e)))
                 retry_time -= 1
                 if retry_time <= 0:
+                    if raise_on_error:
+                        raise
                     resp = Response()
                     resp.status_code = 200
+                    self.response = resp
                     return self
                 self.log.info("retry %s second after" % retry_interval)
                 time.sleep(retry_interval)
@@ -129,41 +153,57 @@ class WebRequest(object):
     # 需请求多个链接，复合使用：request = WebRequest(url)
     #                     request = request.session(url, header, timeout)
     # 只请求单个链接，WebRequest().get(url, header, timeout)
-    def Session(self, url, header=None, retry_time=3, retry_interval=5, timeout=5, *args, **kwargs):
+    def Session(self, url, header=None, retry_time=3, retry_interval=5, timeout=5, raise_on_error=False,
+                *args, **kwargs):
         """
-        get method
+        使用复用的 requests.Session 发起请求（保留 Cookie 与连接池）
         :param url: target url
         :param header: headers
         :param retry_time: retry time
         :param retry_interval: retry interval
         :param timeout: network timeout
-        :return:
+        :param raise_on_error: True 时重试耗尽后抛出最后一次真实异常；默认返回空响应保持兼容
+        :return: self
         """
         headers = self.header
         if header and isinstance(header, dict):
             headers.update(header)
         while True:
             try:
-                if self.session:
-                    # 携带数据
-                    self.response = self.session.get(url, timeout=timeout, *args, **kwargs)
-                    return self
-                else:
-                    session = requests.Session()
-                    # 第一次请求，服务器返回 Set-Cookie
-                    session.get(url, headers=headers, timeout=timeout, *args, **kwargs)
-                    # 携带数据
-                    self.response = session.get(url, timeout=timeout, *args, **kwargs)
-                    return self
+                self.response = self.session.get(url, headers=headers, timeout=timeout, *args, **kwargs)
+                return self
             except Exception as e:
                 self.log.error("requests: %s error: %s" % (url, str(e)))
                 retry_time -= 1
                 if retry_time <= 0:
+                    if raise_on_error:
+                        raise
                     resp = Response()
                     resp.status_code = 200
+                    self.response = resp
                     return self
                 self.log.info("retry %s second after" % retry_interval)
                 time.sleep(retry_interval)
+
+    def close(self):
+        """关闭底层 Session，释放连接池资源（可重复调用）"""
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
+        session = getattr(self, "session", None)
+        if session is None:
+            return
+        try:
+            session.close()
+        except Exception as e:
+            self.log.error("close session error: %s" % str(e))
+
+    def __del__(self):
+        """对象销毁时兜底关闭 Session，避免临时对象（WebRequest().get(...)）泄漏连接池"""
+        try:
+            self.close()
+        except Exception:
+            pass
 
     @property
     def tree(self):

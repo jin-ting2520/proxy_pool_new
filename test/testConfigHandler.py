@@ -3,14 +3,14 @@
 -------------------------------------------------
    File Name：     testGetConfig
    Description :   testGetConfig
-   Author :        J_hao
-   date：          2017/7/31
+   Author :        jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2017/7/31:
 -------------------------------------------------
 """
-__author__ = 'J_hao'
+__author__ = 'jingting'
 
 from handler.configHandler import ConfigHandler
 from time import sleep

@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>ProxyPool 管理后台</title>
+  <link rel="stylesheet" href="/static/admin/admin.css">
+</head>
+<body>
+  <noscript><div class="placeholder">管理后台需要启用 JavaScript 才能运行。</div></noscript>
+
+  <!-- ==================== 登录视图 ==================== -->
+  <section class="login-view hidden" id="login-view">
+    <div class="login-card">
+      <div class="login-brand">
+        <span class="brand-logo big" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2.8 20 7v10l-8 4.2L4 17V7z"/>
+            <path d="M12 7.4v5.2l3.6 2"/>
+            <circle cx="12" cy="7.4" r="1.05" fill="currentColor" stroke="none"/>
+            <circle cx="15.6" cy="14.6" r="1.05" fill="currentColor" stroke="none"/>
+          </svg>
+        </span>
+        <div>
+          <h1>ProxyPool 管理后台</h1>
+          <p class="login-sub">PROXY POOL CONSOLE</p>
+        </div>
+      </div>
+      <form class="login-form" id="login-form" autocomplete="on">
+        <div class="field">
+          <label class="field-label" for="login-username">账号</label>
+          <input id="login-username" name="username" type="text" autocomplete="username" placeholder="请输入管理账号" required>
+        </div>
+        <div class="field">
+          <label class="field-label" for="login-password">密码</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="请输入管理密码" required>
+        </div>
+        <div class="login-error hidden" id="login-error"></div>
+        <button class="btn btn-primary btn-block" type="submit" id="login-submit">登 录</button>
+      </form>
+      <div class="login-foot">
+        <span id="login-version">v--</span>
+        <span class="dot-sep">·</span>
+        <span>会话由 CSRF 令牌保护</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 主框架 ==================== -->
+  <div class="app-shell hidden" id="main-view">
+    <!-- 侧边栏 -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <span class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2.8 20 7v10l-8 4.2L4 17V7z"/>
+            <path d="M12 7.4v5.2l3.6 2"/>
+            <circle cx="12" cy="7.4" r="1.05" fill="currentColor" stroke="none"/>
+            <circle cx="15.6" cy="14.6" r="1.05" fill="currentColor" stroke="none"/>
+          </svg>
+        </span>
+        <span class="brand-text"><strong>ProxyPool</strong><small>管理后台</small></span>
+      </div>
+      <nav class="nav" id="sidebar-nav">
+        <a class="nav-item" href="#/dashboard" data-route="dashboard">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/>
+              <rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>
+            </svg>
+          </span>
+          <span>概览</span>
+        </a>
+        <a class="nav-item" href="#/sources" data-route="sources">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-6"/>
+              <path d="M4.5 11.5v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-6"/>
+            </svg>
+          </span>
+          <span>抓取源</span>
+        </a>
+        <a class="nav-item" href="#/config" data-route="config">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 7h9M18 7h1M5 12h3M12 12h7M5 17h9M18 17h1"/>
+              <circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="17" r="2"/>
+            </svg>
+          </span>
+          <span>实时配置</span>
+        </a>
+        <a class="nav-item" href="#/proxies" data-route="proxies">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.3 2.35 3.5 5.32 3.5 8.6s-1.2 6.25-3.5 8.6c-2.3-2.35-3.5-5.32-3.5-8.6S9.7 5.75 12 3.4z"/>
+            </svg>
+          </span>
+          <span>代理浏览</span>
+        </a>
+        <a class="nav-item" href="#/logs" data-route="logs">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4.5" width="18" height="15" rx="2.4"/><path d="M7.2 9.2 10 12l-2.8 2.8M12.2 15h4.6"/>
+            </svg>
+          </span>
+          <span>运行日志</span>
+        </a>
+      </nav>
+      <div class="sidebar-foot">
+        <span class="sidebar-version" id="sidebar-version">v--</span>
+        <span>纯原生 · 零外部依赖</span>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop hidden" id="sidebar-backdrop"></div>
+
+    <div class="app-main">
+      <!-- 顶栏 -->
+      <header class="topbar">
+        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-label="打开菜单" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+        <div class="topbar-title">
+          <h1 id="page-title">概览</h1>
+          <span class="version-tag" id="topbar-version">{{ version|default('') }}</span>
+        </div>
+        <div class="topbar-status">
+          <div class="health" id="health-indicator" title="组件健康状态">
+            <span class="health-dot" id="health-dot"></span>
+            <span class="health-text" id="health-text">检查中…</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-fetch">立即抓取</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-check">立即检测</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-source-check">检测抓取源</button>
+          <button type="button" class="icon-btn" id="btn-top-refresh" title="刷新当前页" aria-label="刷新当前页">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 11a8 8 0 1 0-2.5 6.4"/><path d="M20 4.5V11h-6.2"/>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" id="btn-logout" title="退出登录" aria-label="退出登录">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 4.5H7.5A2.5 2.5 0 0 0 5 7v10a2.5 2.5 0 0 0 2.5 2.5H14"/><path d="M11 12h9M17 8.8 20.2 12 17 15.2"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="content" id="content">
+        <!-- ==================== 概览 ==================== -->
+        <section class="page hidden" id="page-dashboard">
+          <div class="page-head">
+            <div>
+              <h2>概览</h2>
+              <p class="page-sub">数据每 15 秒自动刷新 · <span id="dash-updated">--</span></p>
+            </div>
+            <div class="range-switch" id="dash-range" role="group" aria-label="图表时间范围">
+              <button type="button" data-range="1h">1 小时</button>
+              <button type="button" data-range="6h">6 小时</button>
+              <button type="button" data-range="24h" class="active">24 小时</button>
+              <button type="button" data-range="7d">7 天</button>
+              <button type="button" data-range="30d">30 天</button>
+            </div>
+          </div>
+
+          <div class="stat-grid" id="stat-cards"></div>
+
+          <div class="dash-grid">
+            <div class="card span-2">
+              <div class="card-head"><h3>代理池趋势</h3><span class="card-sub">按类型统计的池内数量</span></div>
+              <div class="chart-box chart-lg" id="chart-pool-trend"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>类型分布</h3><span class="card-sub">当前池</span></div>
+              <div class="chart-box" id="chart-type-dist"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>匿名分布</h3><span class="card-sub">当前池</span></div>
+              <div class="chart-box" id="chart-anon-dist"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>地区 Top 10</h3><span class="card-sub">按数量排序</span></div>
+              <div class="chart-box" id="chart-region-top"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>抓取源产出</h3><span class="card-sub">抓取量 / 存活量</span></div>
+              <div class="chart-box" id="chart-source-yield"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>抓取源状态</h3><span class="card-sub">最近检测结果</span></div>
+              <div class="status-list" id="source-status-list"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>抓取历史</h3><span class="card-sub">抓取量 / 入库量 / 耗时</span></div>
+              <div class="chart-box" id="chart-fetch-history"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>检测历史</h3><span class="card-sub">检测 / 存活 / 移除</span></div>
+              <div class="chart-box" id="chart-check-history"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>API 趋势</h3><span class="card-sub">请求 / 错误</span></div>
+              <div class="chart-box" id="chart-api-trend"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>最近任务 / 状态</h3><span class="card-sub">调度器与最近运行</span></div>
+              <div class="task-list" id="recent-tasks"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 抓取源 ==================== -->
+        <section class="page hidden" id="page-sources">
+          <div class="page-head">
+            <div>
+              <h2>抓取源</h2>
+              <p class="page-sub" id="source-count-info">--</p>
+            </div>
+            <div class="toolbar">
+              <input class="input" type="search" id="source-search" placeholder="搜索名称 / 标签 / 描述">
+              <select class="select" id="source-status-filter">
+                <option value="all">全部状态</option>
+                <option value="ok">正常</option>
+                <option value="degraded">降级</option>
+                <option value="fail">失败</option>
+                <option value="unknown">未知</option>
+                <option value="running">检测中</option>
+                <option value="enabled">已启用</option>
+                <option value="disabled">已禁用</option>
+              </select>
+              <button type="button" class="btn btn-ghost" id="btn-sources-refresh">刷新</button>
+              <button type="button" class="btn btn-ghost" id="btn-source-check-all">全部检测</button>
+              <button type="button" class="btn btn-primary" id="btn-source-add">+ 新增源</button>
+            </div>
+          </div>
+          <div class="progress-bar hidden" id="source-check-progress">
+            <div class="progress-track"><div class="progress-inner" id="source-check-bar"></div></div>
+            <span class="progress-text" id="source-check-text">检测中…</span>
+          </div>
+          <div class="card table-card">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>状态</th>
+                    <th>名称 / 标签</th>
+                    <th>类型</th>
+                    <th>分类</th>
+                    <th>启用</th>
+                    <th>最近检测</th>
+                    <th>数量 / 有效</th>
+                    <th>耗时</th>
+                    <th>成功率</th>
+                    <th>连续失败</th>
+                    <th class="col-actions">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="source-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 实时配置 ==================== -->
+        <section class="page hidden" id="page-config">
+          <div class="page-head">
+            <div>
+              <h2>实时配置</h2>
+              <p class="page-sub" id="config-meta">--</p>
+            </div>
+            <div class="toolbar">
+              <button type="button" class="btn btn-ghost" id="btn-config-refresh">刷新</button>
+              <button type="button" class="btn btn-ghost" id="btn-config-reset-all">全部恢复默认</button>
+              <button type="button" class="btn btn-primary" id="btn-config-save">保存修改</button>
+            </div>
+          </div>
+          <div class="config-groups" id="config-groups"></div>
+        </section>
+
+        <!-- ==================== 代理浏览 ==================== -->
+        <section class="page hidden" id="page-proxies">
+          <div class="page-head">
+            <div>
+              <h2>代理浏览</h2>
+              <p class="page-sub" id="proxy-total">--</p>
+            </div>
+            <div class="toolbar">
+              <select class="select" id="proxy-type-filter">
+                <option value="">全部类型</option>
+                <option value="http">http</option>
+                <option value="httptohttps">httptohttps</option>
+                <option value="socks4">socks4</option>
+                <option value="socks4tohttps">socks4tohttps</option>
+                <option value="socks5">socks5</option>
+                <option value="socks5tohttps">socks5tohttps</option>
+              </select>
+              <select class="select" id="proxy-anon-filter">
+                <option value="">全部匿名</option>
+                <option value="2">高匿</option>
+                <option value="1">匿名</option>
+                <option value="0">透明</option>
+                <option value="-1">未知/非HTTP</option>
+              </select>
+              <input class="input" type="text" id="proxy-region" placeholder="地区（模糊匹配）">
+              <input class="input" type="search" id="proxy-q" placeholder="搜索 IP:端口">
+              <button type="button" class="btn btn-ghost" id="btn-proxy-filter">查询</button>
+              <button type="button" class="btn btn-ghost" id="btn-proxy-reset">重置</button>
+              <select class="select" id="proxy-page-size">
+                <option value="20">20 条/页</option>
+                <option value="50">50 条/页</option>
+                <option value="100">100 条/页</option>
+              </select>
+              <button type="button" class="btn btn-ghost" id="btn-export-csv">导出 CSV</button>
+              <button type="button" class="btn btn-ghost" id="btn-export-txt">导出 TXT</button>
+              <button type="button" class="btn btn-danger" id="btn-proxy-clear">清空代理池</button>
+            </div>
+          </div>
+          <div class="card table-card">
+            <div class="table-wrap">
+              <table class="data-table" id="proxy-table">
+                <thead>
+                  <tr>
+                    <th data-sort="proxy" class="sortable">代理<span class="sort-arrow">↕</span></th>
+                    <th>类型</th>
+                    <th data-sort="region" class="sortable">地区<span class="sort-arrow">↕</span></th>
+                    <th>匿名</th>
+                    <th>来源</th>
+                    <th data-sort="fail_count" class="sortable">失败次数<span class="sort-arrow">↕</span></th>
+                    <th data-sort="check_count" class="sortable">检测次数<span class="sort-arrow">↕</span></th>
+                    <th>状态</th>
+                    <th data-sort="last_time" class="sortable">最后检测<span class="sort-arrow">↕</span></th>
+                    <th class="col-actions">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="proxy-tbody"></tbody>
+              </table>
+            </div>
+            <div class="pager" id="proxy-pager"></div>
+          </div>
+        </section>
+
+        <!-- ==================== 运行日志 ==================== -->
+        <section class="page hidden" id="page-logs">
+          <div class="page-head">
+            <div>
+              <h2>运行日志</h2>
+              <p class="page-sub">查看各组件日志文件，支持关键字过滤与自动刷新</p>
+            </div>
+            <div class="toolbar">
+              <select class="select" id="log-type">
+                <option value="scheduler">调度器</option>
+                <option value="checker">检测器</option>
+                <option value="fetcher">抓取器</option>
+                <option value="api">接口</option>
+                <option value="launcher">启动器</option>
+              </select>
+              <select class="select" id="log-lines">
+                <option value="100">100 行</option>
+                <option value="200" selected>200 行</option>
+                <option value="500">500 行</option>
+                <option value="1000">1000 行</option>
+                <option value="2000">2000 行</option>
+              </select>
+              <input class="input" type="search" id="log-keyword" placeholder="关键字过滤">
+              <label class="check"><input type="checkbox" id="log-auto"> 自动刷新(5s)</label>
+              <label class="check"><input type="checkbox" id="log-scroll" checked> 滚动到底部</label>
+              <button type="button" class="btn btn-ghost" id="btn-log-refresh">刷新</button>
+            </div>
+          </div>
+          <div class="logs-layout">
+            <div class="card log-files-card">
+              <div class="card-head"><h3>日志文件</h3></div>
+              <div class="log-files" id="log-files"></div>
+            </div>
+            <div class="card log-view-card">
+              <div class="card-head"><h3>日志内容</h3><span class="card-sub" id="log-meta">--</span></div>
+              <pre class="log-content" id="log-content"></pre>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- ==================== 模态框 ==================== -->
+  <div class="modal-root hidden" id="modal-root">
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <div class="modal-box" id="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <h3 class="modal-title" id="modal-title"></h3>
+        <button type="button" class="modal-close" id="modal-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-foot" id="modal-foot"></div>
+    </div>
+  </div>
+
+  <!-- ==================== 抽屉 ==================== -->
+  <div class="drawer-root hidden" id="drawer-root">
+    <div class="drawer-backdrop" id="drawer-backdrop"></div>
+    <div class="drawer-box" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <div class="modal-head">
+        <h3 class="modal-title" id="drawer-title">详情</h3>
+        <button type="button" class="modal-close" id="drawer-close" aria-label="关闭">×</button>
+      </div>
+      <div class="drawer-body" id="drawer-body"></div>
+    </div>
+  </div>
+
+  <!-- ==================== Toast ==================== -->
+  <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="/static/admin/charts.js"></script>
+  <script src="/static/admin/admin.js"></script>
+</body>
+</html>

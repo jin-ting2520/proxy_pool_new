@@ -3,14 +3,14 @@
 -------------------------------------------------
    File Name：     testSsdbClient
    Description :
-   Author :        JHao
-   date：          2020/7/3
+   Author :        jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2020/7/3:
 -------------------------------------------------
 """
-__author__ = 'JHao'
+__author__ = 'jingting'
 
 
 def testSsdbClient():

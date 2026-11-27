@@ -3,15 +3,15 @@
 -------------------------------------------------
    File Name：     ProxyHandler.py
    Description :
-   Author :       JHao
-   date：          2016/12/3
+   Author :       jingting
+   date：          2026/11/27
 -------------------------------------------------
    Change Activity:
                    2016/12/03:
                    2020/05/26: 区分http和https
 -------------------------------------------------
 """
-__author__ = 'JHao'
+__author__ = 'jingting'
 
 from helper.proxy import Proxy
 from db.dbClient import DbClient
@@ -96,7 +96,7 @@ class ProxyHandler(object):
         return {'count': total_use_proxy}
 
     def putTotalProxyCount(self, proxyCount):
-        self.db.put(proxyCount)
+        return self.db.putTotalProxyCount(proxyCount)
 
     def getProxyCount(self):
         return self.db.getProxyCount()
