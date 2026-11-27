@@ -291,7 +291,7 @@ test/          测试
 # 兼容旧版的手写测试
 python test.py
 
-# 单元/集成测试套件（505 个用例，使用本机 Redis 的 4 号库隔离，运行前请确保 Redis 可用）
+# 单元/集成测试套件（506 个用例，使用本机 Redis 的 4 号库隔离，运行前请确保 Redis 可用）
 python -m unittest discover -s test -p "test_*.py" -v
 ```
 

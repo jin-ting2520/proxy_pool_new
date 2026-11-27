@@ -268,6 +268,23 @@ class PerSourceFetchResolveTest(SourceManagerTestBase):
         self.assertEqual(fetcher._resolve_sources(["no_such_source"]), [])
         self.assertIn("ip89", fetcher._resolve_sources())
 
+    def test_partial_fetch_skips_global_counter(self):
+        from unittest import mock
+        from helper.fetch import Fetcher
+        fetcher = Fetcher()
+        with mock.patch.object(Fetcher, "_pool_size") as pool_size, \
+                mock.patch("helper.fetch._ThreadFetcher") as thread_cls:
+            thread_cls.return_value.fetch_source = "ip89"
+            list(fetcher.run(sources=["ip89"]))
+            self.assertFalse(any("save_counter" in call.kwargs
+                                 for call in pool_size.call_args_list))
+        with mock.patch.object(Fetcher, "_pool_size") as pool_size, \
+                mock.patch("helper.fetch._ThreadFetcher") as thread_cls:
+            thread_cls.return_value.fetch_source = "ip89"
+            list(fetcher.run())
+            self.assertTrue(any("save_counter" in call.kwargs
+                                for call in pool_size.call_args_list))
+
 
 class BuiltinEditTest(SourceManagerTestBase):
     def test_update_all_fields(self):

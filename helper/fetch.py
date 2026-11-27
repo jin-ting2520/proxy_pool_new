@@ -163,10 +163,15 @@ class Fetcher(object):
         self.log.info("ProxyFetch : fetched %s proxies (raw)", fetched_total)
 
         # 兼容旧的统计接口（/count 中的总抓取数）
-        try:
-            self._pool_size(save_counter=proxy_total)
-        except Exception as exc:
-            self.log.error("ProxyFetch : 保存抓取总数失败 %s" % exc)
+        # 按源抓取（sources 指定）是局部任务，不能用它覆盖全局「累计抓取」计数
+        if sources:
+            self.log.info("ProxyFetch : partial fetch (%s), 保留全局累计抓取计数",
+                          ", ".join(str(item) for item in sources))
+        else:
+            try:
+                self._pool_size(save_counter=proxy_total)
+            except Exception as exc:
+                self.log.error("ProxyFetch : 保存抓取总数失败 %s" % exc)
 
         saved = 0
         save_error = ""
