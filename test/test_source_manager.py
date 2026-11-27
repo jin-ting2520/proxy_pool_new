@@ -218,6 +218,27 @@ class SeedUpgradeTest(SourceManagerTestBase):
         self.assertEqual(record["seed_version"], SOURCE_SEED_VERSION)
         self.assertTrue(record["builtin"])
 
+    def test_upgrade_replaces_system_auto_modified_builtin(self):
+        """系统自动动作（如连续失败自动禁用）不视为用户编辑，升级时应更新为最新种子配置。"""
+        self.redis.set(SEED_VERSION_KEY, "3.2.0")
+        self.store.hset_json(SOURCES_HASH, "proxyListPlus", {
+            "name": "proxyListPlus", "label": "ProxyListPlus（暂停）", "type": "builtin",
+            "builtin": True, "enabled": False,
+            "urls": ["https://list.proxylistplus.com/Socks-List-{page}"],
+            "parser": "xpath", "xpath_ip": ".//td[1]/text()", "xpath_port": ".//td[2]/text()",
+            "pages": 2, "updated_by": "system:auto-disable",
+            "updated_at": "2026-01-01 00:00:00",
+        })
+        self.reload()
+        record = self.handler.get_source("proxyListPlus")
+        seed = BUILTIN_INDEX["proxyListPlus"]
+        self.assertEqual(record["xpath_ip"], seed["xpath_ip"])
+        self.assertEqual(record["xpath_port"], seed["xpath_port"])
+        self.assertEqual(record["enabled"], seed["enabled"])
+        self.assertTrue(record["enabled"])
+        self.assertTrue(any("SSL-List" in url for url in record["urls"]))
+        self.assertEqual(record.get("metadata") or {}, seed.get("metadata") or {})
+
     def test_legacy_override_migration(self):
         # 模拟 v3.0 → v3.1 首次升级：只有旧覆盖配置、没有 v3.1 种子记录
         support.flush_redis()

@@ -39,7 +39,7 @@
 -------------------------------------------------
 """
 
-SOURCE_SEED_VERSION = "3.2.0"
+SOURCE_SEED_VERSION = "3.2.1"
 
 SOURCE_CATEGORIES = ["国内", "国外", "开源列表", "其他"]
 

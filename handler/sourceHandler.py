@@ -223,7 +223,10 @@ class SourceHandler(object):
                     record = _seed_record(seed)
                     if name in existing and isinstance(existing[name], dict):
                         current = existing[name]
-                        user_edited = bool(current.get("updated_by"))
+                        updated_by = str(current.get("updated_by") or "")
+                        # system/system:auto 等自动动作（如连续失败自动禁用）不算用户编辑，
+                        # 否则内置源会永久停留在旧配置；仅真正的人工修改（api/cli/...) 才保留。
+                        user_edited = bool(updated_by) and not updated_by.startswith("system")
                         if user_edited:
                             # 用户改过的源：保留用户配置，仅补全新增字段与种子版本
                             merged = dict(record)
