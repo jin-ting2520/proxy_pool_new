@@ -152,7 +152,7 @@ cd /proxy-pool-new && python proxyPool.py source-check # 立即检测（也可�
 
 ## 9. 安全清单（上线必查）
 
-- [ ] 修改 `ADMIN_PASSWORD` 为强密码（默认 `admin123` 仅用于本地开发）
+- [ ] 配置 `ADMIN_PASSWORD` 强密码（v3.2 起未配置时首次启动会自动生成随机密码，见 `data/initial_admin_password.txt`）
 - [ ] `PUBLIC_WRITE_ENABLED=false`：关闭公开 `/delete`、`/cleardb`（生产建议）
 - [ ] 5010 不建议直接暴露公网；如需暴露，前置 nginx + HTTPS + IP 白名单/基础认证
 - [ ] `ADMIN_ALLOW_IPS` 配置管理后台来源 IP（直连时有效；代理后需开 `ADMIN_TRUST_PROXY_HEADERS`）

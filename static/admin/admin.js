@@ -30,6 +30,10 @@
     base64_regex: ['regex'],
     text: []
   };
+  /* v3.2：抓取源 metadata 元数据映射允许的键（与 handler/sourceHandler.py 一致） */
+  var SOURCE_METADATA_KEYS = [
+    'anonymity_field', 'anonymity_map', 'region_field', 'region_fields', 'proxy_type_field'
+  ];
   var ANON_LABELS = {
     '2': '高匿', '1': '匿名', '0': '透明', '-1': '未知',
     '非HTTP代理': '未知', '未知/非HTTP': '未知'
@@ -1436,9 +1440,18 @@
     var errorTip = stats.error ? ' title="' + esc(stats.error) + '"' : '';
     var parser = String(item.parser || '').trim();
     var parserMeta = sourceParserMeta(parser);
-    var parserCell = parser
+    var metadata = item.metadata && typeof item.metadata === 'object' && !Array.isArray(item.metadata)
+      ? item.metadata : null;
+    var metadataTag = '';
+    if (metadata && Object.keys(metadata).length) {
+      var metadataSummary = '';
+      try { metadataSummary = JSON.stringify(metadata); } catch (err) { metadataSummary = ''; }
+      if (metadataSummary.length > 160) metadataSummary = metadataSummary.slice(0, 157) + '…';
+      metadataTag = ' <span class="tag tag-meta" title="' + esc('元数据映射：' + metadataSummary) + '">元数据</span>';
+    }
+    var parserCell = (parser
       ? '<span class="tag tag-parser" title="' + esc(parserMeta ? parserMeta.hint : parser) + '">' + esc(parser) + '</span>'
-      : '<span class="faint">--</span>';
+      : '<span class="faint">--</span>') + metadataTag;
     var urls = Array.isArray(item.urls) ? item.urls : [];
     var pages = toNum(item.pages);
     var urlCell = urls.length ? fmtNum(urls.length) : '<span class="faint">未配置</span>';
@@ -1749,7 +1762,8 @@
       parser: 'regex', regex: '', json_path: '',
       json_ip_field: 'ip', json_port_field: 'port', json_proxy_field: '',
       xpath_rows: '', xpath_ip: '', xpath_port: '',
-      default_port: 0, encoding: '', concurrency: 0, max_items: 0
+      default_port: 0, encoding: '', concurrency: 0, max_items: 0,
+      metadata: {}
     };
   }
 
@@ -1819,6 +1833,7 @@
     var headersText = sourceJsonText(data.headers, '{}');
     var postJsonText = sourceJsonText(data.post_json, '');
     var followText = sourceJsonText(data.follow, '');
+    var metadataText = sourceJsonText(data.metadata, '{}');
     var method = String(data.method || 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET';
     var parser = SOURCE_PARSER_FIELDS.hasOwnProperty(String(data.parser || '')) ? String(data.parser) : 'regex';
     var readonly = editing ? ' disabled' : '';
@@ -1923,11 +1938,19 @@
     html += '</div></section>';
 
     /* ---- 高级 ---- */
-    html += sourceSectionStart('高级', '并发与保留上限');
+    html += sourceSectionStart('高级', '并发、保留上限与元数据映射');
     html += sourceNumField('concurrency', '单源并发', data.concurrency === undefined || data.concurrency === null ? 0 : data.concurrency,
       0, 20, '同时抓取该源 URL 的并发数，0 = 使用全局 FETCH_SOURCE_CONCURRENCY');
     html += sourceNumField('max_items', '单源保留上限', data.max_items === undefined || data.max_items === null ? 0 : data.max_items,
       0, 1000000, '该源单次最多保留的代理数，0 = 使用全局 FETCH_MAX_PROXIES_PER_SOURCE');
+    html += fieldHtml('元数据映射（JSON 对象 / metadata）',
+      '<textarea id="source-metadata" name="metadata" rows="3" spellcheck="false" placeholder="' +
+      esc('{"anonymity_field":"anonymity","region_fields":["country","city"]}') + '">' +
+      esc(metadataText) + '</textarea>',
+      '用于 geonode / proxyscrape / proxifly 等自带 anonymity、country 字段的 JSON 源，可自动预填代理匿名额与地区；' +
+      '支持 anonymity_field、anonymity_map、region_field、region_fields（最多 5 项，支持 geolocation.city 这类点号路径）、proxy_type_field，' +
+      '留空或 {} 表示不启用',
+      'span-2');
     html += '</div></section>';
     html += '</div>';
 
@@ -1965,6 +1988,39 @@
         if (firstEditable && firstEditable.focus) firstEditable.focus();
       }, 40);
     }
+  }
+
+  /* v3.2 metadata 元数据映射校验：返回 { value, error }，error 为空表示合法 */
+  function validateSourceMetadata(metadata) {
+    if (metadata === null || metadata === undefined) return { value: {}, error: '' };
+    if (typeof metadata !== 'object' || Array.isArray(metadata)) {
+      return { value: null, error: 'metadata 必须为 JSON 对象' };
+    }
+    var keys = Object.keys(metadata);
+    var unknown = keys.filter(function (key) { return SOURCE_METADATA_KEYS.indexOf(key) < 0; });
+    if (unknown.length) {
+      return { value: null, error: 'metadata 不支持字段：' + unknown.join('、') };
+    }
+    var textFields = ['anonymity_field', 'region_field', 'proxy_type_field'];
+    for (var i = 0; i < textFields.length; i += 1) {
+      var key = textFields[i];
+      if (metadata[key] !== undefined && metadata[key] !== null && typeof metadata[key] !== 'string') {
+        return { value: null, error: 'metadata.' + key + ' 必须是字符串' };
+      }
+    }
+    var hasOwn = Object.prototype.hasOwnProperty;
+    if (hasOwn.call(metadata, 'region_fields')) {
+      if (!Array.isArray(metadata.region_fields) || metadata.region_fields.length > 5) {
+        return { value: null, error: 'metadata.region_fields 必须是最多 5 项的数组' };
+      }
+    }
+    if (hasOwn.call(metadata, 'anonymity_map')) {
+      var mapping = metadata.anonymity_map;
+      if (!mapping || typeof mapping !== 'object' || Array.isArray(mapping)) {
+        return { value: null, error: 'metadata.anonymity_map 必须是对象' };
+      }
+    }
+    return { value: metadata, error: '' };
   }
 
   /* 读取表单 → 提交载荷（校验规则与 handler/sourceHandler.py 对齐） */
@@ -2135,6 +2191,16 @@
     payload.default_port = readInt('default_port', '默认端口', 0, 65535);
     payload.concurrency = readInt('concurrency', '单源并发', 0, 20);
     payload.max_items = readInt('max_items', '单源保留上限', 0, 1000000);
+
+    var metadataRaw = trim(getValue('metadata')) || '{}';
+    try {
+      var metadataParsed = JSON.parse(metadataRaw);
+      var metadataResult = validateSourceMetadata(metadataParsed);
+      if (metadataResult.error) errors.metadata = metadataResult.error;
+      else payload.metadata = metadataResult.value;
+    } catch (err) {
+      errors.metadata = 'metadata JSON 解析失败：' + err.message;
+    }
     return { payload: payload, errors: errors };
   }
 

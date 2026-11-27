@@ -41,11 +41,12 @@ class _ThreadFetcher(threading.Thread):
     """单源抓取线程：只收集字符串与来源，不构造 Proxy。"""
 
     def __init__(self, source_name, proxy_sources, proxy_total, limit=None,
-                 timeout=None, log=None):
+                 timeout=None, log=None, proxy_meta=None):
         threading.Thread.__init__(self, name="fetch-%s" % source_name, daemon=True)
         self.fetch_source = source_name
         self.proxy_sources = proxy_sources
         self.proxy_total = proxy_total
+        self.proxy_meta = proxy_meta if proxy_meta is not None else {}
         self.limit = limit
         self.timeout = timeout
         self.log = log or LogHandler("fetcher")
@@ -58,13 +59,29 @@ class _ThreadFetcher(threading.Thread):
         count = 0
         try:
             fetcher = SourceHandler().resolve_fetcher(self.fetch_source)
-            for proxy in fetcher():
-                proxy = str(proxy).strip()
+            for item in fetcher():
+                meta = {}
+                if isinstance(item, dict):
+                    proxy = str(item.get("proxy") or "").strip()
+                    for meta_key in ("anonymous", "region"):
+                        value = item.get(meta_key)
+                        if value not in (None, ""):
+                            meta[meta_key] = value
+                else:
+                    proxy = str(item or "").strip()
                 if not proxy:
                     continue
                 count += 1
                 self.proxy_total['total'] += 1
                 self.proxy_total[self.fetch_source] += 1
+                if meta:
+                    existing_meta = self.proxy_meta.get(proxy)
+                    if existing_meta is None:
+                        self.proxy_meta[proxy] = dict(meta)
+                    else:
+                        for meta_key, value in meta.items():
+                            if existing_meta.get(meta_key) in (None, ""):
+                                existing_meta[meta_key] = value
                 sources = self.proxy_sources.get(proxy)
                 if sources is None:
                     self.proxy_sources[proxy] = [self.fetch_source]
@@ -116,6 +133,7 @@ class Fetcher(object):
         started_epoch = time.time()
         pool_before = self._pool_size()
         proxy_sources = {}
+        proxy_meta = {}
         proxy_total = Counter()
         sources = self._resolve_sources()
 
@@ -125,7 +143,8 @@ class Fetcher(object):
         for name in sources:
             try:
                 thread = _ThreadFetcher(name, proxy_sources, proxy_total,
-                                        limit=limit, timeout=per_source_timeout, log=self.log)
+                                        limit=limit, timeout=per_source_timeout, log=self.log,
+                                        proxy_meta=proxy_meta)
             except Exception as exc:  # pragma: no cover - 构造异常兜底
                 self.log.error("ProxyFetch - %s: 初始化失败 %s" % (name, exc))
                 continue
@@ -150,11 +169,17 @@ class Fetcher(object):
         saved = 0
         save_error = ""
         try:
+            fetched_at = _now()
             for proxy, sources_list in proxy_sources.items():
                 if not DoValidator.preValidator(proxy):
                     continue
                 saved += 1
-                yield Proxy(proxy, source="/".join(sources_list))
+                meta = proxy_meta.get(proxy) or {}
+                yield Proxy(proxy, source="/".join(sources_list),
+                            anonymous=meta.get("anonymous", -1),
+                            region=meta.get("region", ""),
+                            anonymous_time=fetched_at if "anonymous" in meta else "",
+                            region_time=fetched_at if meta.get("region") else "")
         except Exception as exc:  # 消费端异常（如 Redis 写入失败）
             save_error = str(exc)
             self.log.error("ProxyFetch : 输出代理时异常 %s" % exc)

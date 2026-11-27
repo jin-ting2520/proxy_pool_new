@@ -30,11 +30,13 @@ import time
 from flask import session
 
 from db.kvStore import get_store
-from handler.configHandler import ConfigHandler
+from handler.configHandler import CONFIG_HASH_KEY, ConfigHandler
 
 logger = logging.getLogger(__name__)
 
 SECRET_KEY = "proxy_pool:admin:secret"
+INIT_PASSWORD_LOCK = "proxy_pool:admin:init_password"
+INIT_PASSWORD_FILE_ENV = "ADMIN_INITIAL_PASSWORD_FILE"
 LOGIN_FAIL_KEY = "proxy_pool:admin:login_fail"
 LAST_LOGIN_HASH = "proxy_pool:admin:last_login"
 
@@ -83,6 +85,102 @@ class AdminAuth(object):
         # Redis 不可用：用进程内随机值（单 worker 场景可用）；生产建议配置 SECRET_KEY 环境变量
         seed = "%s|%s" % (self.conf.dbConn, self.conf.adminPassword)
         return hashlib.sha256((_local_secret + seed).encode("utf-8")).hexdigest()
+
+    # ------------------------------------------------------------------ #
+    # 首次启动：自动生成随机管理密码，避免默认弱口令
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _initial_password_file():
+        path = os.environ.get(INIT_PASSWORD_FILE_ENV)
+        if path:
+            return path
+        project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return os.path.join(project_root, "data", "initial_admin_password.txt")
+
+    @staticmethod
+    def _generate_password():
+        """生成 16 位随机密码（含大小写字母与数字，避免 URL 特殊字符）。"""
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        return "".join(secrets.choice(alphabet) for _ in range(16))
+
+    def _write_initial_password_file(self, password, username="admin"):
+        path = self._initial_password_file()
+        try:
+            directory = os.path.dirname(os.path.abspath(path))
+            if directory and not os.path.isdir(directory):
+                os.makedirs(directory, exist_ok=True)
+            content = (
+                "# ProxyPool 管理后台初始账号（首次启动自动生成）\n"
+                "# 安全提示：登录后请尽快在「实时配置」中修改密码，并删除本文件。\n"
+                "username=%s\npassword=%s\ngenerated_at=%s\nadmin_url=/admin\n"
+                % (username, password, time.strftime("%Y-%m-%d %H:%M:%S"))
+            )
+            with open(path, "w", encoding="utf-8") as file_obj:
+                file_obj.write(content)
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+            return path
+        except Exception as exc:  # noqa: BLE001 - 写文件失败不影响服务启动
+            logger.warning("写入初始管理密码文件失败: %s", exc)
+            return ""
+
+    def ensure_initial_password(self):
+        """
+        首次启动（未配置任何密码或仍为历史默认 admin123）自动生成随机密码并持久化：
+          - 写入运行期配置（Redis，重启后保持，多 worker 共享）
+          - 写入 data/initial_admin_password.txt（600 权限，便于运维查看）
+          - 打印到启动日志
+        返回：generated / existing / configured / error
+        """
+        try:
+            env_password = str(os.environ.get("ADMIN_PASSWORD") or "").strip()
+            runtime = self.conf._load_runtime() or {}
+            runtime_password = str(runtime.get("ADMIN_PASSWORD") or "").strip()
+            setting_password = ""
+            try:
+                from setting import ADMIN_PASSWORD as DEFAULT_PASSWORD
+                setting_password = str(DEFAULT_PASSWORD or "").strip()
+            except Exception:
+                setting_password = ""
+            effective = runtime_password or env_password or setting_password
+            if effective and effective != "admin123":
+                return "configured"
+            password = self._generate_password()
+            store = self.store
+            if store.available:
+                try:
+                    acquired = store.client.set(INIT_PASSWORD_LOCK, secrets.token_hex(4),
+                                                nx=True, ex=15)
+                except Exception:
+                    acquired = True
+                if not acquired:
+                    # 其它 worker 正在初始化：短暂等待后读取它生成的密码
+                    time.sleep(0.6)
+                    raw = None
+                    try:
+                        raw = store.hget(CONFIG_HASH_KEY, "ADMIN_PASSWORD")
+                    except Exception:
+                        raw = None
+                    if raw:
+                        self.conf._invalidate_cache()
+                        return "existing"
+                self.conf.set_many({"ADMIN_PASSWORD": password},
+                                   updated_by="system:auto-init")
+                self.conf._invalidate_cache()
+            path = self._write_initial_password_file(password)
+            logger.warning("=" * 76)
+            logger.warning("首次启动：已自动生成管理后台随机密码（用于替代默认弱口令）")
+            logger.warning("  账号: %s", self.conf.adminUsername or "admin")
+            logger.warning("  密码: %s", password)
+            if path:
+                logger.warning("  已保存到: %s（登录后请尽快修改密码并删除该文件）", path)
+            logger.warning("=" * 76)
+            return "generated"
+        except Exception as exc:  # noqa: BLE001 - 初始化失败不应阻塞服务
+            logger.error("自动生成管理密码失败: %s", exc)
+            return "error"
 
     def warn_default_password(self):
         if str(self.conf.adminPassword) == "admin123":

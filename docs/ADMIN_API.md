@@ -1,4 +1,4 @@
-# ProxyPool 管理后台 API 契约（v3.1；兼容 v3.0）
+# ProxyPool 管理后台 API 契约（v3.2；兼容 v3.0/v3.1）
 
 > 本文件是前后端并行开发的**唯一接口契约**。前端（`templates/admin.html` + `static/admin/*`）必须严格按照本契约调用接口；后端实现与本契约保持一致。
 >
@@ -221,7 +221,7 @@ static/admin/admin.js         路由、请求封装、各页面渲染与交互
   "group": "server", "label": "服务与安全",
   "items": [{
     "key": "ADMIN_PASSWORD", "label": "管理密码", "type": "password",
-    "value": "******", "default": "admin123", "description": "管理后台登录密码，修改后立即生效",
+    "value": "******", "default": "", "description": "管理后台登录密码（默认空=首次启动自动生成随机密码）",
     "editable": true, "restart_required": false, "min": null, "max": null, "options": null, "unit": ""
   }]
 }]}}
@@ -427,3 +427,54 @@ POST /admin/api/sources/<name>/reset
 | `socks4tohttps` / `socks5tohttps` | SOCKS 代理 → HTTPS 网站 |
 
 `anonymous`：`0` 透明、`1` 匿名、`2` 高匿、`-1` 未知（历史“非HTTP代理”字符串已统一归一为 `-1`，由匿名回填任务逐步补齐）。
+
+---
+
+## 11. v3.2 变更（2026-11-27）
+
+### 11.1 抓取源新增 `metadata`（元数据预填）
+
+用于从源页面 JSON 自带的匿名额/地区字段直接预填代理元数据（减少重复检测）：
+
+```json
+{
+  "metadata": {
+    "anonymity_field": "anonymity",
+    "anonymity_map": {"elite": 2, "anonymous": 1, "transparent": 0},
+    "region_fields": ["country", "city"]
+  }
+}
+```
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `anonymity_field` | string | JSON 项中匿名额字段名（如 anonymityLevel/anonymity） |
+| `anonymity_map` | object | 可选，源字段值 → 0/1/2 映射；缺省内置 elite/anonymous/transparent 映射 |
+| `region_field` | string | 单字段地区（与 region_fields 二选一） |
+| `region_fields` | string[] | 最多 5 个字段（支持 `geolocation.city` 点号路径），按顺序拼成地区 |
+| `proxy_type_field` | string | 预留：源中协议字段名（当前不预填类型，检测时按实际能力分类） |
+
+- `GET /admin/api/sources` 返回 `metadata`（默认 `{}`）；`POST/PUT` 接受并校验；`reset` 恢复默认 `{}`；
+- 内置 geonode / proxyscrapeJson / proxiflyJson 已配置 metadata；抓取产出 `{proxy, anonymous?, region?}`，入池时同时写入 `anonymous_time/region_time`（视为刚更新，检测失败不会覆盖）。
+
+### 11.2 单源不限量
+
+- `FETCH_MAX_PROXIES_PER_SOURCE` 默认 `0`（不限量），内置源 `max_items` 全部为 0；
+- 可在「实时配置 → 抓取」设置全局上限，或按源设置 `max_items` 单独限量（超大列表建议单独限制）。
+
+### 11.3 ip2region 离线地区库（第四降级）
+
+- `REGION_XDB_ENABLED`（默认 true）、`REGION_XDB_PATH`（默认 `data/ip2region_v4.xdb`）；
+- 地区查询链：`REGION_PROVIDERS` 顺序 → 百度 → pconline → ip-api（batch）→ **ip2region xdb**；
+- 离线查询不联网，批量回填时 xdb 会一次性兜底全部剩余代理。
+
+### 11.4 管理后台初始随机密码
+
+- 首次启动（无 `ADMIN_PASSWORD` 或仍为历史默认 `admin123`）自动生成 16 位随机密码；
+- 写入运行期配置（Redis）+ `data/initial_admin_password.txt`（600 权限，文件路径可用 `ADMIN_INITIAL_PASSWORD_FILE` 覆盖）+ 启动日志；
+- `ADMIN_PASSWORD` 环境变量/后台实时配置优先，已配置时不会生成。
+
+### 11.5 抓取源变更
+
+- 修复 ProxyListPlus（`https://list.proxylistplus.com/Fresh-HTTP-Proxy-List-{page}`、`SSL-List-{page}`、`SOCKS-List-{page}`，IP/端口在表格第 2/3 列）；XPath 解析器增加整行文本兜底，列偏移不再直接归零；
+- 新增 xyzsList、stormsiaList、proxyscrapeJson、proxiflyJson；ProxyScrape 升级到 v4 接口；内置源共 **23 个**（默认启用 22 个）。

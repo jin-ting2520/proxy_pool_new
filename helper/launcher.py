@@ -134,6 +134,11 @@ def __checkDBConfig():
 
 
 def __warnSecurity():
+    try:
+        from handler.adminAuth import AdminAuth
+        AdminAuth().ensure_initial_password()
+    except Exception:
+        pass
     conf = ConfigHandler()
     if str(conf.adminPassword) == "admin123":
         log.warning("管理后台正在使用默认密码 admin123，请尽快通过环境变量 ADMIN_PASSWORD "

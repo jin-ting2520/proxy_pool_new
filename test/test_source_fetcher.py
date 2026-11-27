@@ -437,5 +437,75 @@ class KnownV31DefectTest(unittest.TestCase):
         self.assertEqual(actual, "1.2.3.4:80")
 
 
+class V32MetadataTest(unittest.TestCase):
+    """v3.2：源自带元数据（匿名额/地区）与 XPath 兜底解析。"""
+
+    def test_metadata_json_entry(self):
+        record = {
+            "metadata": {"anonymity_field": "anonymity",
+                         "anonymity_map": {"elite": 2, "anonymous": 1, "transparent": 0},
+                         "region_fields": ["country", "city"]},
+            "json_ip_field": "ip", "json_port_field": "port",
+        }
+        data = [{"ip": "1.2.3.4", "port": 8080, "anonymity": "elite",
+                 "country": "US", "city": "NY"}]
+        entries = sf._parse_json_value(record, data)
+        self.assertEqual(entries, [{"proxy": "1.2.3.4:8080", "anonymous": 2, "region": "US NY"}])
+
+    def test_metadata_nested_region_and_unknown_level(self):
+        record = {
+            "metadata": {"anonymity_field": "anonymity",
+                         "region_fields": ["geolocation.country", "geolocation.city"]},
+            "json_proxy_field": "proxy",
+        }
+        data = [{"proxy": "socks5://8.8.4.4:1080", "anonymity": "weird",
+                 "geolocation": {"country": "US", "city": "LA"}}]
+        entries = sf._parse_json_value(record, data)
+        self.assertEqual(entries[0]["proxy"], "8.8.4.4:1080")
+        self.assertNotIn("anonymous", entries[0])
+        self.assertEqual(entries[0]["region"], "US LA")
+
+    def test_no_metadata_keeps_string(self):
+        record = {"json_ip_field": "ip", "json_port_field": "port"}
+        self.assertEqual(sf._parse_json_value(record, [{"ip": "1.2.3.4", "port": 80}]),
+                         ["1.2.3.4:80"])
+
+    def test_xpath_column_fallback(self):
+        html = ("<table><tr class='cells'><td><img src='flag.png'/></td>"
+                "<td>45.131.6.242</td><td>80</td><td>Elite</td></tr></table>")
+        # 配置正确列
+        record = {"parser": "xpath", "xpath_rows": "//table//tr",
+                  "xpath_ip": "./td[2]/text()", "xpath_port": "./td[3]/text()"}
+        self.assertEqual(sf._parse_text_response(record, html), ["45.131.6.242:80"])
+        # 配置错误列（模拟列偏移），应通过整行文本兜底解析
+        broken = {"parser": "xpath", "xpath_rows": "//table//tr",
+                  "xpath_ip": "./td[1]/text()", "xpath_port": "./td[2]/text()"}
+        self.assertEqual(sf._parse_text_response(broken, html), ["45.131.6.242:80"])
+
+    def test_fetch_source_yields_metadata_dict(self):
+        record = {
+            "name": "meta-src", "urls": ["http://example.com/x"],
+            "parser": "json", "json_path": "",
+            "json_ip_field": "ip", "json_port_field": "port",
+            "metadata": {"anonymity_field": "anonymity",
+                         "region_fields": ["country"]},
+        }
+        payload = json.dumps([{"ip": "1.2.3.4", "port": 80,
+                               "anonymity": "elite", "country": "US"}])
+        with mock.patch.object(sf, "_do_request", return_value=payload):
+            entries = list(sf.fetch_source(record))
+        self.assertEqual(entries[0]["proxy"], "1.2.3.4:80")
+        self.assertEqual(entries[0]["anonymous"], 2)
+        self.assertEqual(entries[0]["region"], "US")
+
+    def test_source_seed_proxylistplus_columns(self):
+        from fetcher.sourceMeta import BUILTIN_INDEX
+        record = BUILTIN_INDEX["proxyListPlus"]
+        self.assertEqual(record["xpath_ip"], "./td[2]/text()")
+        self.assertEqual(record["xpath_port"], "./td[3]/text()")
+        self.assertTrue(record["enabled"])
+
+
 if __name__ == "__main__":
+    unittest.main(verbosity=2)
     unittest.main(verbosity=2)

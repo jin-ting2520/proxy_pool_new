@@ -281,6 +281,13 @@ select option { background: #101a2f; color: var(--text); }
 }
 .tag-accent { border-color: rgba(79, 140, 255, 0.4); background: var(--accent-soft); color: #9dc0ff; }
 .tag-parser { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.01em; }
+/* v3.2 抓取源 metadata 元数据标记 */
+.tag-meta {
+  margin-left: 5px;
+  border-color: rgba(167, 139, 250, 0.42);
+  background: rgba(167, 139, 250, 0.14);
+  color: #c4b5fd;
+}
 
 .badge {
   display: inline-flex;

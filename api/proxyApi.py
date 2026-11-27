@@ -67,6 +67,10 @@ except Exception:  # pragma: no cover
     app.config["JSON_AS_ASCII"] = False
 
 _auth = AdminAuth()
+try:
+    _auth.ensure_initial_password()
+except Exception:  # noqa: BLE001 - 初始化失败不阻塞服务
+    pass
 app.secret_key = _auth.secret_key
 app.permanent_session_lifetime = timedelta(hours=int(conf.adminSessionHours or 12))
 app.config.update({

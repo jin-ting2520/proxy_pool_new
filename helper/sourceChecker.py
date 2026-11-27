@@ -99,10 +99,12 @@ class SourceChecker(object):
 
         def target():
             try:
-                for proxy in fetcher():
+                for item in fetcher():
                     if state.get("stop"):
                         break
-                    proxy = str(proxy).strip()
+                    if isinstance(item, dict):
+                        item = item.get("proxy", "")
+                    proxy = str(item or "").strip()
                     if not proxy:
                         continue
                     state["count"] += 1

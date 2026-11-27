@@ -15,3 +15,7 @@ redis-data/
 *.bak2
 *.tgz
 _tmp*/
+
+# 首次启动自动生成的管理后台初始密码（不入库）
+data/initial_admin_password.txt
+data/*.password

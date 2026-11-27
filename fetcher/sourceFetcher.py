@@ -187,31 +187,99 @@ def _json_path_get(data, path):
     return current
 
 
+DEFAULT_ANONYMITY_MAP = {
+    "elite": 2, "high": 2, "高匿": 2, "高匿名": 2,
+    "anonymous": 1, "anon": 1, "匿名": 1,
+    "transparent": 0, "trans": 0, "透明": 0,
+}
+
+
+def _metadata_level(meta, raw):
+    """把源自带匿名级别字符串映射为 0/1/2；无法识别返回 None。"""
+    if raw is None:
+        return None
+    key = str(raw).strip().lower()
+    mapping = meta.get("anonymity_map")
+    value = None
+    if isinstance(mapping, dict):
+        for map_key, map_value in mapping.items():
+            if str(map_key).strip().lower() == key:
+                value = map_value
+                break
+    if value is None:
+        value = DEFAULT_ANONYMITY_MAP.get(key)
+    try:
+        value = int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+    return value if value in (0, 1, 2) else None
+
+
+def _metadata_entry(record, proxy, item):
+    """按源配置的 metadata 抽取匿名额/地区，返回 "ip:port" 或 {proxy, anonymous, region}。"""
+    meta = record.get("metadata")
+    if not isinstance(meta, dict) or not meta:
+        return proxy
+    entry = {"proxy": proxy}
+    if isinstance(item, dict):
+        field = meta.get("anonymity_field")
+        if field:
+            level = _metadata_level(meta, _json_path_get(item, field))
+            if level is not None:
+                entry["anonymous"] = level
+        fields = meta.get("region_fields")
+        if not fields and meta.get("region_field"):
+            fields = [meta.get("region_field")]
+        parts = []
+        if isinstance(fields, list):
+            for region_field in fields:
+                if not region_field:
+                    continue
+                value = _json_path_get(item, str(region_field))
+                if isinstance(value, (dict, list)) or value is None:
+                    continue
+                text_value = str(value).strip()
+                if text_value and text_value not in ("0", "null", "None"):
+                    parts.append(text_value)
+        if parts:
+            entry["region"] = " ".join(parts)
+    return entry if len(entry) > 1 else proxy
+
+
 def _parse_json_value(record, data):
-    """按 json_path/json_*_field 从 JSON 数据中提取代理。"""
+    """按 json_path/json_*_field 从 JSON 数据中提取代理（支持 metadata 元数据）。"""
     selected = _json_path_get(data, record.get("json_path"))
     if selected is None:
         return []
     default_port = int(record.get("default_port") or 0)
-    results = []
+    pairs = []
     proxy_field = record.get("json_proxy_field") or ""
     ip_field = record.get("json_ip_field") or ""
     port_field = record.get("json_port_field") or ""
     items = selected if isinstance(selected, list) else [selected]
     for item in items:
         if isinstance(item, dict):
+            proxy = ""
             if proxy_field and item.get(proxy_field):
-                results.append(_normalize_proxy(item.get(proxy_field), default_port))
+                proxy = _normalize_proxy(item.get(proxy_field), default_port)
             elif ip_field and item.get(ip_field) is not None:
-                results.append(_split_proxy_fields(item.get(ip_field), item.get(port_field), default_port))
+                proxy = _split_proxy_fields(item.get(ip_field), item.get(port_field), default_port)
+            if proxy:
+                pairs.append((proxy, item))
         elif isinstance(item, str):
             if ip_field and re.match(r"^[\d\.]+$", item.strip()) and port_field:
-                results.append(_split_proxy_fields(item, "", default_port))
+                proxy = _split_proxy_fields(item, "", default_port)
             else:
-                results.append(_normalize_proxy(item, default_port))
-    if not results:
-        results = [_normalize_proxy(text, default_port) for text in _flatten_json(selected)]
-    return [item for item in results if item]
+                proxy = _normalize_proxy(item, default_port)
+            if proxy:
+                pairs.append((proxy, item))
+    if not pairs:
+        return [proxy for proxy in (_normalize_proxy(text, default_port)
+                                    for text in _flatten_json(selected)) if proxy]
+    results = []
+    for proxy, item in pairs:
+        results.append(_metadata_entry(record, proxy, item))
+    return results
 
 
 def _decode_atob(js_code):
@@ -347,8 +415,8 @@ def _parse_xpath(record, text):
         ip_text = "".join(str(node) for node in ip_nodes).strip() if ip_nodes else ""
         port_text = "".join(str(node) for node in port_nodes).strip() if port_nodes else ""
         if not ip_text:
-            continue
-        if is_js:
+            proxy = ""
+        elif is_js:
             try:
                 ip_text = _eval_js(_extract_js_expr(ip_text))
             except Exception:
@@ -356,6 +424,12 @@ def _parse_xpath(record, text):
             proxy = _split_proxy_fields(ip_text, port_text, default_port)
         else:
             proxy = _split_proxy_fields(ip_text, port_text, default_port)
+        if not proxy:
+            # XPath 列偏移/页面结构微调时的防御：从整行文本中兜底提取「IP 端口」两列
+            row_text = " ".join(str(text_part) for text_part in row.itertext())
+            fallback = _extract_by_regex(
+                row_text, r"(\d{1,3}(?:\.\d{1,3}){3})\s+(\d{1,5})", default_port)
+            proxy = fallback[0] if fallback else ""
         if proxy:
             results.append(proxy)
     return results
@@ -497,11 +571,17 @@ def fetch_source(record, limit=None):
     produced = 0
     name = record.get("name")
 
+    def _entry_proxy(entry):
+        if isinstance(entry, dict):
+            return str(entry.get("proxy") or "").strip()
+        return str(entry or "").strip()
+
     if len(urls) == 1:
         try:
             for proxy in _fetch_one_url(record, urls[0][0], request_config, urls[0][1]):
-                if proxy and proxy not in seen:
-                    seen.add(proxy)
+                key = _entry_proxy(proxy)
+                if key and key not in seen:
+                    seen.add(key)
                     produced += 1
                     yield proxy
                     if max_items and produced >= max_items:
@@ -524,9 +604,10 @@ def fetch_source(record, limit=None):
                 logger.warning("抓取源 [%s] 抓取失败 %s: %s", name, url, exc)
                 continue
             for proxy in proxies:
-                if not proxy or proxy in seen:
+                key = _entry_proxy(proxy)
+                if not key or key in seen:
                     continue
-                seen.add(proxy)
+                seen.add(key)
                 produced += 1
                 yield proxy
                 if max_items and produced >= max_items:

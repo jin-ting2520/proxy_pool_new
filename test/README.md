@@ -72,7 +72,7 @@ stats API 缓冲），因此用例之间互不污染、可重复运行。
 | `test_proxy_cache.py` | RedisClient 缓存命中/版本失效/5s TTL、get/getAll/getCount/pop/delete/clear/changeTable、多线程并发读 |
 | `test_regression_fixes.py` | v3.0 已修复缺陷回归（未知配置项 default、非法 env 来源、内置源 updated_at、headers CRLF、ReDoS 拒绝、私网源解锁、密码修改会话失效、JSON 404、Content-Type 单一 charset、putTotalProxyCount、检测超时降级） |
 
-> 用例总数 477 个（以实际 `Ran` 输出为准）。其中 12 个用例在检测到 v3.1 已知缺陷时
+> 用例总数 490 个（以实际 `Ran` 输出为准）。其中 12 个用例在检测到 v3.1 已知缺陷时
 > 以 `skip` 标记（带缺陷说明），缺陷被修复后会自动转为正常通过（无需改测试）：
 > 常见 4 位端口被截断、`page_start=0` 失效、quickjs 存在时 `atob` 无回退、
 > ReDoS 启发式漏判、`follow.link_regex` 未校验、`REGION_CACHE_DAYS` 未在读取时生效。

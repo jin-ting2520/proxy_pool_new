@@ -95,6 +95,7 @@ DEFAULT_PARSE_FIELDS = {
     "encoding": "",
     "concurrency": 0,
     "max_items": 0,
+    "metadata": {},
 }
 EDITABLE_FIELDS = set(DEFAULT_REQUEST_FIELDS) | set(DEFAULT_PARSE_FIELDS) | {
     "label", "category", "description", "enabled", "interval", "priority",
@@ -490,6 +491,37 @@ class SourceHandler(object):
             if delay < 0 or delay > 10:
                 raise SourceError("delay 必须在 0-10 秒之间", field="delay")
             cleaned["delay"] = round(delay, 2)
+        if "metadata" in payload:
+            meta = payload.get("metadata")
+            if meta in (None, "", "null"):
+                cleaned["metadata"] = {}
+            elif isinstance(meta, dict):
+                allowed = {"anonymity_field", "anonymity_map", "region_field",
+                           "region_fields", "proxy_type_field"}
+                unknown = set(meta) - allowed
+                if unknown:
+                    raise SourceError("metadata 不支持字段: %s" % ", ".join(sorted(unknown)),
+                                      field="metadata")
+                normalized = {}
+                for key in ("anonymity_field", "region_field", "proxy_type_field"):
+                    if key in meta and meta[key] not in (None, ""):
+                        if not isinstance(meta[key], str):
+                            raise SourceError("metadata.%s 必须是字符串" % key, field="metadata")
+                        normalized[key] = meta[key].strip()
+                if "region_fields" in meta:
+                    fields = meta["region_fields"]
+                    if not isinstance(fields, list) or len(fields) > 5:
+                        raise SourceError("metadata.region_fields 必须是最多 5 项的数组",
+                                          field="metadata")
+                    normalized["region_fields"] = [str(item) for item in fields if str(item).strip()]
+                if "anonymity_map" in meta:
+                    mapping = meta["anonymity_map"]
+                    if not isinstance(mapping, dict):
+                        raise SourceError("metadata.anonymity_map 必须是对象", field="metadata")
+                    normalized["anonymity_map"] = mapping
+                cleaned["metadata"] = normalized
+            else:
+                raise SourceError("metadata 必须是 JSON 对象", field="metadata")
         if "headers" in payload:
             headers = payload.get("headers") or {}
             if isinstance(headers, str):

@@ -85,8 +85,14 @@ class BuiltinSeedTest(SourceManagerTestBase):
         stored = self.redis.hgetall(SOURCES_HASH)
         self.assertEqual(sorted(stored.keys()), sorted(BUILTIN_INDEX.keys()))
         self.assertEqual(len(BUILTIN_SOURCES), BUILTIN_COUNT)
-        # v3.1 契约：内置源共 19 个（与 fetcher/sourceMeta.py 一致）
-        self.assertEqual(BUILTIN_COUNT, 19)
+        # v3.2 契约：内置源共 23 个（与 fetcher/sourceMeta.py 一致）
+        self.assertEqual(BUILTIN_COUNT, 23)
+        # v3.2：默认单源不限量（全局与内置源 max_items 均为 0）
+        from setting import FETCH_MAX_PROXIES_PER_SOURCE
+        self.assertEqual(FETCH_MAX_PROXIES_PER_SOURCE, 0)
+        for seed in BUILTIN_SOURCES:
+            self.assertEqual(int(seed.get("max_items") or 0), 0,
+                             "内置源 %s 不应再设置 max_items" % seed["name"])
 
     def test_seed_names_and_old_names_removed(self):
         names = [seed["name"] for seed in BUILTIN_SOURCES]
@@ -101,6 +107,16 @@ class BuiltinSeedTest(SourceManagerTestBase):
         for new_name in ("ip89", "proxyTools", "qiyunip", "geonode", "proxyNova",
                          "speedxList", "proxiflyList", "proxyscrapeList"):
             self.assertIn(new_name, BUILTIN_INDEX)
+        # v3.2 新增源与元数据源
+        for new_name in ("xyzsList", "stormsiaList", "proxyscrapeJson",
+                         "proxiflyJson", "proxyListPlus"):
+            self.assertIn(new_name, BUILTIN_INDEX)
+        self.assertTrue(BUILTIN_INDEX["geonode"].get("metadata"))
+        self.assertTrue(BUILTIN_INDEX["proxyscrapeJson"].get("metadata"))
+        self.assertTrue(BUILTIN_INDEX["proxiflyJson"].get("metadata"))
+        # ProxyListPlus：国旗列在 td[1]，IP/端口应为 td[2]/td[3]
+        self.assertEqual(BUILTIN_INDEX["proxyListPlus"]["xpath_ip"], "./td[2]/text()")
+        self.assertEqual(BUILTIN_INDEX["proxyListPlus"]["xpath_port"], "./td[3]/text()")
 
     def test_seed_record_fields_complete(self):
         required = set(DEFAULT_REQUEST_FIELDS) | set(DEFAULT_PARSE_FIELDS) | {

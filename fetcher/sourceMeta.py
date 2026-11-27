@@ -2,7 +2,7 @@
 """
 -------------------------------------------------
    File Name：     sourceMeta
-   Description :   内置抓取源种子定义（v3.1：全部配置化，按实测可用性重建）
+   Description :   内置抓取源种子定义（v3.2：配置化 + 元数据预填 + 单源不限量）
 
    从 v3.1 起，内置抓取源不再由代码写死抓取逻辑，而是以「URL + 解析规则」的
    数据结构定义（本文件即默认种子），运行时持久化到 Redis 的 proxy_pool:sources，
@@ -39,7 +39,7 @@
 -------------------------------------------------
 """
 
-SOURCE_SEED_VERSION = "3.1.0"
+SOURCE_SEED_VERSION = "3.2.0"
 
 SOURCE_CATEGORIES = ["国内", "国外", "开源列表", "其他"]
 
@@ -79,8 +79,8 @@ def _source(**kwargs):
     return record
 
 
-def _raw_list(name, label, urls, description, max_items=2000, concurrency=3):
-    """GitHub raw / 纯文本列表类源（逐行 ip:port）。"""
+def _raw_list(name, label, urls, description, max_items=0, concurrency=3):
+    """GitHub raw / 纯文本列表类源（逐行 ip:port；默认不限量）。"""
     return _source(
         name=name, label=label, category="开源列表", description=description,
         urls=urls, parser="text", use_proxy=True, timeout=20,
@@ -142,14 +142,14 @@ BUILTIN_SOURCES = [
         parser="base64_regex", regex=r"Proxy\('([^']+)'\)",
     ),
     _source(
-        name="proxyListPlus", label="ProxyListPlus（暂停）", category="国外", enabled=False,
-        description="list.proxylistplus.com HTTP/SOCKS 列表：实测经代理已无可解析数据，默认停用",
+        name="proxyListPlus", label="ProxyListPlus", category="国外",
+        description="list.proxylistplus.com HTTP/SSL/SOCKS5 列表（HTML 表格，第 1 列为国旗，IP/端口在第 2/3 列）",
         urls=["https://list.proxylistplus.com/Fresh-HTTP-Proxy-List-{page}",
               "https://list.proxylistplus.com/SSL-List-{page}",
-              "https://list.proxylistplus.com/Socks-List-{page}"],
-        pages=2, page_start=1, use_proxy=True, timeout=20, concurrency=2,
+              "https://list.proxylistplus.com/SOCKS-List-{page}"],
+        pages=10, page_start=1, use_proxy=True, timeout=20, concurrency=3,
         parser="xpath", xpath_rows="//table//tr",
-        xpath_ip=".//td[1]/text()", xpath_port=".//td[2]/text()",
+        xpath_ip="./td[2]/text()", xpath_port="./td[3]/text()",
     ),
     _source(
         name="geonode", label="Geonode API", category="国外",
@@ -163,6 +163,8 @@ BUILTIN_SOURCES = [
         pages=2, page_start=1, use_proxy=True, timeout=25, concurrency=2,
         parser="json", json_path="data",
         json_ip_field="ip", json_port_field="port",
+        metadata={"anonymity_field": "anonymityLevel",
+                  "region_fields": ["country", "city"]},
     ),
     _source(
         name="freeProxyWorld", label="FreeProxyWorld", category="国外",
@@ -195,19 +197,19 @@ BUILTIN_SOURCES = [
          "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks4.txt",
          "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt"],
         "GitHub TheSpeedX/PROXY-List（HTTP/SOCKS4/SOCKS5，实测 ~7500 条）",
-        max_items=2000, concurrency=3,
+        concurrency=3,
     ),
     _raw_list(
         "b4rc0deList", "B4RC0DE-TM/proxy-list",
         ["https://raw.githubusercontent.com/B4RC0DE-TM/proxy-list/main/HTTP.txt"],
         "GitHub B4RC0DE-TM 代理列表（HTTP，实测 ~3185 条）",
-        max_items=1500, concurrency=1,
+        concurrency=1,
     ),
     _raw_list(
         "hookzofSocks5", "hookzof/socks5_list",
         ["https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt"],
-        "GitHub hookzof SOCKS5 列表（实测 ~5788 条，需限量）",
-        max_items=1500, concurrency=1,
+        "GitHub hookzof SOCKS5 列表（实测 ~5788 条）",
+        concurrency=1,
     ),
     _raw_list(
         "monosansList", "monosans/proxy-list",
@@ -215,7 +217,7 @@ BUILTIN_SOURCES = [
          "https://cdn.jsdelivr.net/gh/monosans/proxy-list@main/proxies/http.txt",
          "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt"],
         "GitHub monosans 代理列表（HTTP/SOCKS5，raw + jsDelivr 镜像兜底）",
-        max_items=1500, concurrency=2,
+        concurrency=2,
     ),
     _raw_list(
         "proxiflyList", "proxifly/free-proxy-list",
@@ -223,15 +225,15 @@ BUILTIN_SOURCES = [
          "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks4/data.txt",
          "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt"],
         "GitHub proxifly 免费代理列表（HTTP/SOCKS4/SOCKS5，文本带协议前缀自动容错）",
-        max_items=2000, concurrency=3,
+        concurrency=3,
     ),
     _raw_list(
         "proxyscrapeList", "ProxyScrape v2",
-        ["https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=10000&country=all&ssl=all&anonymity=all",
-         "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks4&timeout=10000&country=all",
-         "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=10000&country=all"],
-        "ProxyScrape v2 开放接口（HTTP/SOCKS4/SOCKS5）",
-        max_items=1000, concurrency=3,
+        ["https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=http&proxy_format=protocolipport&format=text",
+         "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=socks4&proxy_format=protocolipport&format=text",
+         "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&protocol=socks5&proxy_format=protocolipport&format=text"],
+        "ProxyScrape v4 开放接口（HTTP/SOCKS4/SOCKS5）",
+        concurrency=3,
     ),
     _raw_list(
         "openproxylist", "openproxylist.xyz",
@@ -239,21 +241,57 @@ BUILTIN_SOURCES = [
          "https://api.openproxylist.xyz/socks4.txt",
          "https://api.openproxylist.xyz/socks5.txt"],
         "openproxylist.xyz 大列表（量大噪声多，已限额取样）",
-        max_items=1000, concurrency=3,
+        concurrency=3,
     ),
     _raw_list(
         "vakhovList", "vakhov/fresh-proxy-list",
         ["https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/http.txt",
          "https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/socks4.txt"],
         "GitHub vakhov 每日代理列表（HTTP/SOCKS4）",
-        max_items=1000, concurrency=2,
+        concurrency=2,
     ),
     _raw_list(
         "roosterkidList", "roosterkid/openproxylist",
         ["https://raw.githubusercontent.com/roosterkid/openproxylist/main/HTTPS_RAW.txt",
          "https://raw.githubusercontent.com/roosterkid/openproxylist/main/SOCKS5_RAW.txt"],
         "GitHub roosterkid 代理列表（HTTPS/SOCKS5）",
-        max_items=500, concurrency=2,
+        concurrency=2,
+    ),
+    _raw_list(
+        "xyzsList", "xyzs996/free-proxy-health-list",
+        ["https://raw.githubusercontent.com/xyzs996/free-proxy-health-list/main/http.txt",
+         "https://raw.githubusercontent.com/xyzs996/free-proxy-health-list/main/https.txt",
+         "https://raw.githubusercontent.com/xyzs996/free-proxy-health-list/main/socks4.txt",
+         "https://raw.githubusercontent.com/xyzs996/free-proxy-health-list/main/socks5.txt"],
+        "GitHub 每 30 分钟校验一次的免费代理列表（HTTP/HTTPS/SOCKS4/SOCKS5，实测约 5000 条）",
+        concurrency=4,
+    ),
+    _raw_list(
+        "stormsiaList", "stormsia/proxy-list",
+        ["https://raw.githubusercontent.com/stormsia/proxy-list/main/http.txt",
+         "https://raw.githubusercontent.com/stormsia/proxy-list/main/socks5.txt"],
+        "GitHub stormsia 代理列表（HTTP/SOCKS5，带协议前缀自动容错）",
+        concurrency=2,
+    ),
+    _source(
+        name="proxyscrapeJson", label="ProxyScrape JSON（元数据）", category="开源列表",
+        description="ProxyScrape 全量 JSON（含 anonymity 匿名额 / country / city 元数据，可直接预填）",
+        urls=["https://raw.githubusercontent.com/ProxyScrape/free-proxy-list/main/proxies/all/data.json"],
+        parser="json", json_path="",
+        json_ip_field="ip", json_port_field="port",
+        metadata={"anonymity_field": "anonymity",
+                  "region_fields": ["country", "city"]},
+        use_proxy=True, timeout=40, concurrency=1,
+    ),
+    _source(
+        name="proxiflyJson", label="proxifly JSON（元数据）", category="开源列表",
+        description="proxifly 全量 JSON（含 anonymity 匿名额与 geolocation 国家/城市元数据）",
+        urls=["https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/all/data.json"],
+        parser="json", json_path="",
+        json_proxy_field="proxy",
+        metadata={"anonymity_field": "anonymity",
+                  "region_fields": ["geolocation.country", "geolocation.city"]},
+        use_proxy=True, timeout=60, concurrency=1,
     ),
 ]
 

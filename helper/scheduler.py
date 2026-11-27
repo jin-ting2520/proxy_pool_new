@@ -91,7 +91,7 @@ async def run_proxy_fetch(trigger="schedule", limit=None):
     token = None
     try:
         if store.available:
-            token = store.acquire_lock(FETCH_LOCK, ttl=int(conf.fetchSourceTimeout or 180) * 2 + 300)
+            token = store.acquire_lock(FETCH_LOCK, ttl=4 * 3600)  # 不限量抓取 + raw 校验可能耗时较长
             if token is None:
                 log.info("[%s] ProxyFetch: 已有抓取任务运行中，跳过本次触发(trigger=%s)", _now(), trigger)
                 return 0

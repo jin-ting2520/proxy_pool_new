@@ -237,7 +237,7 @@ API 的 `type/anonymous` 参数、`/count` 的类型计数、`/metrics` 的 `pro
 - 证据：默认 `HTTP_URL/HTTPS_URL` = httpbin.org/ip（`setting.py:84-86`）；所有校验与匿名检测均访问该地址（`helper/validator.py:202-273`、`helper/check.py:343,331-367`）；失败即 `fail_count+1`，超 `MAX_FAIL_COUNT=3` 删除（`setting.py:109`、`check.py:405-414`）；检测周期 120 分钟（`setting.py:106`）。
 - 触发/影响：httpbin 被墙/超时/限流并持续 ≥3 个检测周期（约 6 小时）→ 全池被判死删除、抓取补不上量而池归零；URL 已运行期可改（`configHandler.py:129-132`），但默认值未变、无多目标 failover。
 
-**P0-3【安全】默认管理口令 `admin123` + 管理后台默认开启 + 与公共 API 同端口明文 HTTP**
+**P0-3【安全】默认管理口令 `admin123` + 管理后台默认开启 + 与公共 API 同端口明文 HTTP**（v3.2 已修复默认口令：首次启动自动生成随机密码）
 - 证据/影响：`ADMIN_PASSWORD="admin123"`（`setting.py:58`）、`ADMIN_ENABLED=True`（`52`）、`/admin` 与公共 API 同 Flask 应用且无 TLS（`proxyApi.py:84`），仅有启动告警（`adminAuth.py:85-94`）→ 登录后可清池（`adminApi.py:812-825`）、改配置、加恶意源（配合 P1-5）、读全量代理与日志（`adminApi.py:956-995`）；默认值与文档示例一致（`docs/ADMIN_API.md:223`）。
 
 **P0-4【安全】无条件信任 `X-Forwarded-For`，可绕过登录限流与 IP 白名单**
@@ -511,3 +511,14 @@ v3.1：匿名检测支持 HTTP/SOCKS4/SOCKS5 连接器；回显接口可配置�
 | 免费代理存活率 | 0.4%~21% 区间波动 | 单轮抓取 9446 条 → 校验后净增 344 条（约 14% 存活，符合免费代理客观水平） |
 | 公共接口 | 仅 JSON 索引 | 根路径可视化 API 门户 + 14 个接口独立开关 + type 多选 + `/docs` |
 | 测试 | 258 用例 | **477 用例全部通过**（新增抓取引擎/地区/匿名/门户/模型/CLI/检测优化测试） |
+
+---
+
+## 11. v3.2 更新（2026-11-27）
+
+1. **单源不限量**：`FETCH_MAX_PROXIES_PER_SOURCE` 默认 0，内置源取消单源上限；超大列表源可按源 `max_items` 单独限量。
+2. **元数据预填**：抓取源支持 `metadata`（匿名额/地区映射），geonode / proxyscrapeJson / proxiflyJson 等自带 `anonymity`、`country`、`city` 的源可直接预填 `anonymous/region`，入池即标记新鲜时间，减少重复检测。
+3. **ip2region xdb 第四降级**：`helper/ip2region.py` 纯 Python 读取 `data/ip2region_v4.xdb`（约 10.6MB），地区链变为 百度 → pconline → ip-api（batch）→ **ip2region xdb**；xdb 离线查询在批量回填时兜底全部剩余代理。
+4. **新增抓取源与修复**：修复 ProxyListPlus（列表页第 1 列为国旗，IP/端口在第 2/3 列；同时 XPath 解析器增加「整行文本兜底」防列偏移）；新增 xyzs996、stormsia、ProxyScrape JSON、proxifly JSON，ProxyScrape 升级 v4；内置源共 23 个。
+5. **管理后台初始随机密码**：默认不再使用 `admin123`；首次启动自动生成 16 位随机密码，写入运行期配置 + `data/initial_admin_password.txt`（600 权限）+ 启动日志，可用环境变量或后台配置覆盖。
+6. **README 界面预览**：新增管理后台与 API 门户演示截图 `docs/images/`。

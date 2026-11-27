@@ -34,7 +34,7 @@ BANNER = r"""
 ****************************************************************
 """
 
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 
 # ############### server config ###############
 HOST = "0.0.0.0"
@@ -54,8 +54,10 @@ ADMIN_ENABLED = True
 # 管理后台登录账号
 ADMIN_USERNAME = "admin"
 
-# 管理后台登录密码（生产环境务必修改！可用环境变量 ADMIN_PASSWORD 或管理后台实时配置覆盖）
-ADMIN_PASSWORD = "admin123"
+# 管理后台登录密码（v3.2 起默认为空：首次启动自动生成随机密码，
+# 保存到 data/initial_admin_password.txt 并打印到启动日志；也可用环境变量 ADMIN_PASSWORD
+# 或管理后台「实时配置」指定固定密码覆盖）
+ADMIN_PASSWORD = ""
 
 # 登录会话有效期（小时）
 ADMIN_SESSION_HOURS = 12
@@ -115,8 +117,9 @@ FETCH_SOURCE_TIMEOUT = 180
 # 单个抓取源内部多个 URL 的并发抓取数（1-20）
 FETCH_SOURCE_CONCURRENCY = 5
 
-# 单个抓取源单轮最多保留的代理数（0=不限制；默认 2000，避免超大列表把池子灌满垃圾代理）
-FETCH_MAX_PROXIES_PER_SOURCE = 2000
+# 单个抓取源单轮最多保留的代理数（0=不限制；v3.2 起默认不限量）
+# 提示：超大列表源（数千~上万条）会显著拉长单轮抓取/检测时间，可按源在管理后台设置 max_items 单独限量
+FETCH_MAX_PROXIES_PER_SOURCE = 0
 
 # 是否对已分类代理只复检其已有类型（加快检测），关闭则每次全类型检测
 CHECK_USE_EXISTING_TYPES = True
@@ -166,7 +169,13 @@ REGION_PROVIDERS = [
     # ip-api：直连不可用，经上游代理批量（100 条/请求，0.6s），作为批量回填主力
     {"name": "ip-api", "type": "ip-api", "enabled": True, "lang": "zh-CN", "batch": True,
      "timeout": 8, "via_proxy": True},
+    # ip2region xdb 离线库：本地文件查询（约 10.6MB），作为在线服务全部失败后的兜底
+    {"name": "ip2region-xdb", "type": "xdb", "enabled": True, "timeout": 1, "via_proxy": False},
 ]
+
+# ip2region xdb 离线地区库（v3.2 第四降级；文件默认随仓库提供，也可用绝对路径/远端挂载）
+REGION_XDB_ENABLED = True
+REGION_XDB_PATH = "data/ip2region_v4.xdb"
 
 # 地区查询单次请求超时（秒）
 REGION_TIMEOUT = 8

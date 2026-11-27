@@ -19,6 +19,7 @@
 
 import json
 import logging
+import os
 import threading
 import time
 from datetime import datetime
@@ -29,10 +30,13 @@ import urllib3
 from db.kvStore import get_store
 from handler.configHandler import ConfigHandler
 from handler.proxyHandler import ProxyHandler
+from helper.ip2region import lookup_region as ip2region_lookup
 
 urllib3.disable_warnings()
 
 logger = logging.getLogger(__name__)
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 REGION_CACHE_HASH = "proxy_pool:region:cache"
 REGION_CACHE_MAX = 200000
@@ -187,11 +191,26 @@ def _provider_pconline(ip, config, proxies):
     return ""
 
 
+def _provider_xdb(ip, config, proxies):
+    """ip2region xdb 离线库（本地文件，永不联网；作为第四降级）。"""
+    conf = ConfigHandler()
+    try:
+        if not bool(conf.regionXdbEnabled):
+            return ""
+        db_path = str(conf.regionXdbPath or "").strip() or None
+    except Exception:
+        db_path = config.get("path") or None
+    if db_path and not os.path.isabs(db_path):
+        db_path = os.path.join(PROJECT_ROOT, db_path)
+    return ip2region_lookup(ip, db_path)
+
+
 _PROVIDER_SINGLE = {
     "ip-api": _provider_ip_api_single,
     "ipinfo": _provider_ipinfo,
     "baidu": _provider_baidu,
     "pconline": _provider_pconline,
+    "xdb": _provider_xdb,
 }
 
 
@@ -386,13 +405,15 @@ def resolve_batch(ips, proxy_override=None):
             time.sleep(0.25)
         pending = [ip for ip in pending if ip not in resolved]
 
-    # 2) 单条接口兜底：最多处理 30 条，避免拖慢回填任务
+    # 2) 单条接口兜底：在线服务最多处理 30 条；xdb 离线库处理全部剩余
     for provider in single_providers:
         if not pending:
             break
         resolver = _PROVIDER_SINGLE.get(provider.get("type"))
         route = proxies if (provider.get("via_proxy", True) and proxies) else None
-        for ip in pending[:30]:
+        is_offline = provider.get("type") == "xdb"
+        candidates = pending[:10000] if is_offline else pending[:30]
+        for ip in candidates:
             try:
                 region = resolver(ip, provider, route) if resolver else ""
             except Exception as exc:

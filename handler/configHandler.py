@@ -162,11 +162,15 @@ CONFIG_SCHEMA = [
 
     # ---------------- 地区查询 ----------------
     {"key": "REGION_PROVIDERS", "label": "地区查询服务", "group": "region", "type": "json",
-     "description": "JSON 数组，按顺序降级；type 支持 ip-api/ipinfo/baidu/pconline/custom，可配置 via_proxy/batch/lang/timeout"},
+     "description": "JSON 数组，按顺序降级；type 支持 ip-api/ipinfo/baidu/pconline/xdb/custom，可配置 via_proxy/batch/lang/timeout"},
     {"key": "REGION_TIMEOUT", "label": "地区查询超时(秒)", "group": "region", "type": "int",
      "min": 2, "max": 60, "description": "单次地区查询请求超时"},
     {"key": "REGION_CACHE_DAYS", "label": "地区缓存天数", "group": "region", "type": "int",
      "min": 0, "max": 365, "description": "同 IP 段地区结果缓存天数，0 表示不缓存"},
+    {"key": "REGION_XDB_ENABLED", "label": "启用 ip2region 离线库", "group": "region", "type": "bool",
+     "description": "地区第四降级：本地 xdb 文件离线查询（不联网，查询微秒级）"},
+    {"key": "REGION_XDB_PATH", "label": "ip2region xdb 路径", "group": "region", "type": "string",
+     "description": "xdb 文件路径（相对项目根目录或绝对路径），默认 data/ip2region_v4.xdb"},
     {"key": "REGION_BACKFILL_ENABLED", "label": "地区回填任务", "group": "region", "type": "bool",
      "description": "是否定时回填代理池中地区未知的代理"},
     {"key": "REGION_BACKFILL_INTERVAL", "label": "地区回填间隔(分钟)", "group": "region", "type": "int",
@@ -469,7 +473,7 @@ class ConfigHandler(withMetaclass(Singleton)):
                     raise ConfigError("地区查询服务必须是 JSON 数组", key)
                 if len(value) > 10:
                     raise ConfigError("地区查询服务最多 10 个", key)
-                allowed = {"ip-api", "ipinfo", "baidu", "pconline", "custom"}
+                allowed = {"ip-api", "ipinfo", "baidu", "pconline", "xdb", "custom"}
                 for item in value:
                     if not isinstance(item, dict):
                         raise ConfigError("地区查询服务每一项必须是对象", key)

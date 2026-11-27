@@ -389,5 +389,41 @@ class KnownRegionCacheDefectTest(RegionTestBase):
         self.assertEqual(region, "")
 
 
+class XdbRegionTest(RegionTestBase):
+    """v3.2：ip2region xdb 离线库（第四降级）。"""
+
+    def test_xdb_file_and_lookup(self):
+        from helper.ip2region import XdbSearcher
+        searcher = XdbSearcher()
+        self.assertTrue(searcher.available, "ip2region xdb 文件不可用: %s" % searcher.error)
+        region = searcher.search("114.114.114.114")
+        self.assertTrue(region)
+        self.assertLess(len(region), 80)
+        self.assertEqual(searcher.search("not-an-ip"), "")
+        self.assertEqual(searcher.search("2408:8207::1"), "")
+
+    def test_xdb_provider(self):
+        region = rg._provider_xdb("8.8.8.8", {}, None)
+        self.assertTrue(region)
+        self.assertNotIn("未知", region)
+
+    def test_resolve_batch_xdb_only(self):
+        self.conf.set_many({"REGION_PROVIDERS": [
+            {"name": "ip2region-xdb", "type": "xdb", "enabled": True,
+             "timeout": 1, "via_proxy": False}]}, updated_by="test-xdb")
+        rg._local_cache.clear()
+        result = rg.resolve_batch(["114.114.114.114", "223.5.5.5"])
+        self.assertEqual(len(result), 2)
+        for value in result.values():
+            self.assertTrue(rg.is_valid_region(value))
+
+    def test_config_schema_xdb_keys(self):
+        keys = {item["key"] for item in __import__(
+            "handler.configHandler", fromlist=["CONFIG_SCHEMA"]).CONFIG_SCHEMA}
+        self.assertIn("REGION_XDB_ENABLED", keys)
+        self.assertIn("REGION_XDB_PATH", keys)
+
+
 if __name__ == "__main__":
+    unittest.main(verbosity=2)
     unittest.main(verbosity=2)
