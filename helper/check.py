@@ -204,6 +204,33 @@ def _region_cache_put(key, region, ttl):
     _REGION_CACHE[key] = (region, time.time() + ttl)
 
 
+# ---------------------------------------------------------------------- #
+# 代理类型与复检策略
+# ---------------------------------------------------------------------- #
+ALL_PROXY_TYPES = ["http", "httptohttps", "https", "socks4",
+                   "socks4tohttps", "socks5", "socks5tohttps"]
+BASE_PROXY_TYPES = ["http", "https", "socks4", "socks5"]
+TYPE_DEPENDENCIES = {
+    "httptohttps": "http",
+    "socks4tohttps": "socks4",
+    "socks5tohttps": "socks5",
+}
+
+
+def _anon_stale(proxy, recheck_days):
+    """已知匿名级别是否需要按天数复检。"""
+    if recheck_days <= 0:
+        return True
+    checked_at = getattr(proxy, "anonymous_time", "") or ""
+    if not checked_at:
+        return True
+    try:
+        moment = datetime.strptime(str(checked_at), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return True
+    return (datetime.now() - moment).days >= int(recheck_days)
+
+
 class DoValidator(object):
     """ 执行校验 """
 
@@ -212,67 +239,123 @@ class DoValidator(object):
     @classmethod
     async def validator(cls, proxy, work_type):
         """
-        校验入口  异步并行
-        Args:
-            proxy: Proxy Object
-            work_type: raw/use
-        Returns:
-            Proxy Object
+        校验入口（异步并行）。
+
+        v3.1 优化：
+          - CHECK_USE_EXISTING_TYPES 开启时，已分类代理只复检已有类型（新代理仍全类型检测），
+            避免每轮都做 7 类全量探测，显著加快存活检测；
+          - 匿名级别按 ANONYMITY_RECHECK_DAYS 复检，失败不覆盖已知值；
+          - 地区只读缓存（由地区回填任务批量补齐），不再逐代理实时请求外网。
         """
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        # 并行执行基础校验（各校验器相互独立，单个异常按失败处理，不中断整体校验）
-        http_ok, https_ok, socks4_ok, socks5_ok = await asyncio.gather(
-            cls.httpValidator(proxy),
-            cls.httpsValidator(proxy),
-            cls.socks4Validator(proxy),
-            cls.socks5Validator(proxy),
-        )
-        results = {
-            "http": http_ok,
-            "https": https_ok,
-            "socks4": socks4_ok,
-            "socks5": socks5_ok,
+        validator_map = {
+            "http": cls.httpValidator,
+            "httptohttps": cls.httptohttpsValidator,
+            "https": cls.httpsValidator,
+            "socks4": cls.socks4Validator,
+            "socks4tohttps": cls.socks4tohttpsValidator,
+            "socks5": cls.socks5Validator,
+            "socks5tohttps": cls.socks5tohttpsValidator,
         }
+        existing = [ptype for ptype in (proxy.proxy_type or [])
+                    if isinstance(ptype, str) and ptype in ALL_PROXY_TYPES]
+        use_existing = bool(cls.conf.checkUseExistingTypes) and bool(existing)
+        results = {ptype: False for ptype in ALL_PROXY_TYPES}
 
-        # 条件依赖校验：仅当对应基础校验通过时执行；三者相互独立，并行等待
-        results["httptohttps"] = False
-        results["socks4tohttps"] = False
-        results["socks5tohttps"] = False
-        dependent_tasks = {}
-        # httptohttps 仅在 http 成功的前提下检查
-        if results["http"]:
-            dependent_tasks["httptohttps"] = asyncio.create_task(cls.httptohttpsValidator(proxy))
-        # socks4tohttps 仅在 socks4 成功的前提下检查
-        if results["socks4"]:
-            dependent_tasks["socks4tohttps"] = asyncio.create_task(cls.socks4tohttpsValidator(proxy))
-        # socks5tohttps 仅在 socks5 成功的前提下检查
-        if results["socks5"]:
-            dependent_tasks["socks5tohttps"] = asyncio.create_task(cls.socks5tohttpsValidator(proxy))
-        if dependent_tasks:
-            dependent_results = await asyncio.gather(*dependent_tasks.values(), return_exceptions=True)
-            for key, value in zip(dependent_tasks.keys(), dependent_results):
+        if use_existing:
+            # 只复检已有类型（含依赖的基础类型）
+            needed = set(existing)
+            for dep_type, base_type in TYPE_DEPENDENCIES.items():
+                if dep_type in needed:
+                    needed.add(base_type)
+            base_tasks = {
+                ptype: asyncio.create_task(validator_map[ptype](proxy))
+                for ptype in BASE_PROXY_TYPES if ptype in needed
+            }
+            if base_tasks:
+                base_results = await asyncio.gather(*base_tasks.values(), return_exceptions=True)
+                for ptype, value in zip(base_tasks.keys(), base_results):
+                    if isinstance(value, BaseException):
+                        logger.warning("校验器异常 %s type=%s: %s", proxy.proxy, ptype, value)
+                        value = False
+                    results[ptype] = bool(value)
+            dep_tasks = {
+                dep_type: asyncio.create_task(validator_map[dep_type](proxy))
+                for dep_type, base_type in TYPE_DEPENDENCIES.items()
+                if dep_type in needed and results.get(base_type)
+            }
+            if dep_tasks:
+                dep_results = await asyncio.gather(*dep_tasks.values(), return_exceptions=True)
+                for dep_type, value in zip(dep_tasks.keys(), dep_results):
+                    if isinstance(value, BaseException):
+                        value = False
+                    results[dep_type] = bool(value)
+        else:
+            # 全类型检测（新代理首检）
+            base_tasks = {
+                ptype: asyncio.create_task(validator_map[ptype](proxy))
+                for ptype in BASE_PROXY_TYPES
+            }
+            base_results = await asyncio.gather(*base_tasks.values(), return_exceptions=True)
+            for ptype, value in zip(base_tasks.keys(), base_results):
                 if isinstance(value, BaseException):
-                    logger.warning("依赖校验 %s 执行异常: %s", key, value)
+                    logger.warning("校验器异常 %s type=%s: %s", proxy.proxy, ptype, value)
                     value = False
-                results[key] = value
+                results[ptype] = bool(value)
+            dep_tasks = {
+                dep_type: asyncio.create_task(validator_map[dep_type](proxy))
+                for dep_type, base_type in TYPE_DEPENDENCIES.items()
+                if results.get(base_type)
+            }
+            if dep_tasks:
+                dep_results = await asyncio.gather(*dep_tasks.values(), return_exceptions=True)
+                for dep_type, value in zip(dep_tasks.keys(), dep_results):
+                    if isinstance(value, BaseException):
+                        value = False
+                    results[dep_type] = bool(value)
 
-        # 初始化属性
         proxy.check_count += 1
         proxy.last_time = now
         proxy.last_status = any(results.values())
 
-        # 成功或失败计数更新
         if proxy.last_status:
-            proxy.proxy_type = [ptype for ptype, valid in results.items() if valid]
+            proxy.proxy_type = [ptype for ptype in ALL_PROXY_TYPES if results.get(ptype)]
             proxy.fail_count = max(proxy.fail_count - 1, 0)
-            # 匿名性检测
-            if results["http"] or results["https"]:
-                proxy.anonymous = await cls.anonymousValidator(proxy.proxy, results["https"])
-            if work_type == "raw" and cls.conf.proxyRegion:
-                proxy.region = await cls.region_get(proxy.proxy)
+            # ---- 匿名级别（未知/历史字符串/过期时才检测） ----
+            current_anonymous = proxy.anonymous if proxy.anonymous in (0, 1, 2) else -1
+            try:
+                recheck_days = int(cls.conf.anonymityRecheckDays)
+            except Exception:
+                recheck_days = 7
+            if current_anonymous not in (0, 1, 2) or _anon_stale(proxy, recheck_days):
+                try:
+                    from helper.anonymity import detect_anonymity
+                    detail = await detect_anonymity(proxy.proxy, proxy.proxy_type)
+                    level = detail.get("level")
+                    if level in (0, 1, 2):
+                        proxy.anonymous = level
+                        proxy.anonymous_time = now
+                    elif current_anonymous not in (0, 1, 2):
+                        proxy.anonymous = -1
+                except Exception as exc:
+                    logger.debug("匿名检测失败 %s: %s", proxy.proxy, exc)
+                    if current_anonymous not in (0, 1, 2):
+                        proxy.anonymous = -1
+            # ---- 地区（仅读缓存，实时补齐由地区回填任务完成） ----
+            if work_type == "raw" and bool(cls.conf.proxyRegion):
+                try:
+                    from helper.region import cached_region, is_valid_region
+                    if not is_valid_region(proxy.region):
+                        region = cached_region(proxy.proxy)
+                        if region:
+                            proxy.region = region
+                            proxy.region_time = now
+                except Exception as exc:
+                    logger.debug("地区缓存读取失败 %s: %s", proxy.proxy, exc)
         else:
             proxy.fail_count += 1
+            if proxy.anonymous not in (0, 1, 2):
+                proxy.anonymous = -1
         return proxy
 
     @classmethod
@@ -329,81 +412,22 @@ class DoValidator(object):
                 return False
         return True
 
-    @staticmethod
-    async def _request_region(session, url, proxy_url, timeout):
-        """请求单个地区查询接口，返回解析后的 JSON（失败返回 None）。"""
-        try:
-            async with session.get(url, proxy=proxy_url, timeout=timeout) as resp:
-                if resp.status != 200:
-                    return None
-                text = await resp.text()
-        except Exception as exc:
-            logger.debug("region 请求失败 url=%s proxy=%s: %s", url, proxy_url, exc)
-            return None
-        try:
-            return json.loads((text or "").strip())
-        except (TypeError, ValueError):
-            return None
-
     @classmethod
     async def region_get(cls, proxy):
         """
-        查询代理 IP 归属地。
-
-        优化：
-          - 同 /24 前缀缓存 + 并发上限 + 复用共享 Session
-          - 多服务商自动降级；服务器直连不可用时经上游代理再试
-          - 连续失败熔断，避免整轮校验被慢查询拖死
+        查询代理 IP 归属地（兼容入口）。
+        v3.1 起校验链路只读缓存；未命中时会做一次单条查询，主要用于管理后台/调试。
         """
         try:
+            from helper.region import cached_region, resolve_single
+            cached = cached_region(proxy)
+            if cached:
+                return cached
             ip = _extract_ip(proxy)
             if not ip:
                 return REGION_FALLBACK
-            cache_key = _region_cache_key(ip)
-            cached = _region_cache_get(cache_key)
-            if cached is not None:
-                return cached
-            if time.time() < _REGION_PROVIDER_STATE["skip_until"]:
-                return REGION_FALLBACK
-            state = _get_loop_state()
-            async with state["region_semaphore"]:
-                # 等待信号量期间可能已有其它协程写入缓存，二次检查
-                cached = _region_cache_get(cache_key)
-                if cached is not None:
-                    return cached
-                session = _get_direct_session(state)
-                conf = cls.conf
-                # 直连优先；配置了上游代理时再经代理试一次（很多免费 IP 库直连会被限流/阻断）
-                routes = [None]
-                try:
-                    if bool(conf.useProxy) and isinstance(conf.proxies, dict):
-                        upstream = conf.proxies.get("http") or conf.proxies.get("https")
-                        if upstream:
-                            routes.append(upstream)
-                except Exception:
-                    pass
-                region = REGION_FALLBACK
-                for route in routes:
-                    for provider in REGION_PROVIDERS:
-                        data = await cls._request_region(
-                            session, provider["url"].format(ip=ip), route, REGION_TIMEOUT)
-                        value = _format_region(provider, data) if data else None
-                        if value:
-                            region = value
-                            break
-                    if region != REGION_FALLBACK:
-                        break
-                if region != REGION_FALLBACK:
-                    _REGION_PROVIDER_STATE["fails"] = 0
-                    _region_cache_put(cache_key, region, REGION_CACHE_TTL)
-                else:
-                    _REGION_PROVIDER_STATE["fails"] += 1
-                    if _REGION_PROVIDER_STATE["fails"] >= 5:
-                        _REGION_PROVIDER_STATE["skip_until"] = time.time() + 120
-                        _REGION_PROVIDER_STATE["fails"] = 0
-                        logger.warning("region 查询连续失败，暂停 120 秒后重试")
-                    _region_cache_put(cache_key, REGION_FALLBACK, REGION_CACHE_FAIL_TTL)
-                return region
+            region = await asyncio.to_thread(resolve_single, ip)
+            return region or REGION_FALLBACK
         except Exception as e:
             logger.warning("region_get 失败 %s: %s", proxy, e)
             return REGION_FALLBACK
@@ -412,39 +436,17 @@ class DoValidator(object):
     # 1 普通匿名代理
     # 2 高匿代理
     @classmethod
-    async def anonymousValidator(cls, proxy_addr: str, https: bool, timeout: float = 5.0) -> int:
+    async def anonymousValidator(cls, proxy_addr: str, https: bool = False, timeout: float = 5.0) -> int:
         """
-        判断代理的匿名等级：
-        0 = Transparent（透明代理）
-        1 = Anonymous（匿名代理）
-        2 = Elite（高匿代理）
-       -1 = Error（检测失败）
-
-        优化：复用共享 Session（per-request proxy 参数区分代理）+ 并发上限，
-        避免每个代理都新建 ClientSession；失败只记日志，不再向 stdout 打印。
+        判断代理的匿名等级（兼容入口，实际委托 helper.anonymity）：
+        0 = 透明代理 / 1 = 匿名代理 / 2 = 高匿代理 / -1 = 检测失败
         """
-        scheme = 'https' if https else 'http'
-        url = f'{scheme}://httpbin.org/ip'
-        proxy = f'{scheme}://{proxy_addr}'
         try:
-            state = _get_loop_state()
-            async with state["anonymous_semaphore"]:
-                session = _get_anonymous_session(state)
-                async with session.get(url, proxy=proxy, timeout=timeout) as resp:
-                    if not resp.status == 200:
-                        return -1
-                    data = await resp.json()
-                    origin = data.get('origin', '')
-                    headers = dict((k.lower(), v) for k, v in resp.headers.items())
-                    # 判断真实IP是否泄露
-                    if ',' in origin:
-                        return 0  # 透明代理
-                    # 判断是否存在代理标识头
-                    proxy_headers = ['via', 'proxy-connection', 'x-forwarded-for', 'forwarded']
-                    if any(h in headers for h in proxy_headers):
-                        return 1  # 匿名代理
-
-                    return 2  # 高匿代理
+            from helper.anonymity import detect_anonymity
+            types = ["https"] if https else ["http"]
+            result = await detect_anonymity(proxy_addr, types, timeout=timeout)
+            level = result.get("level")
+            return level if level in (0, 1, 2) else -1
         except Exception as e:
             logger.warning("anonymousValidator 检测失败 %s: %s", proxy_addr, e)
             return -1

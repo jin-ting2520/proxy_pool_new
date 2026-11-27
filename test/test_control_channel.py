@@ -18,12 +18,17 @@ import pp_test_support as support
 support.configure_env()
 
 from db.kvStore import get_store  # noqa: E402
+from handler.configHandler import ConfigHandler  # noqa: E402
 from helper.control import (  # noqa: E402
+    COMMAND_ANONYMITY_BACKFILL,
     COMMAND_CHECK,
     COMMAND_FETCH,
+    COMMAND_REGION_BACKFILL,
+    COMMAND_SOURCE_CHECK,
     KEEP_TASK_SECONDS,
     QUEUE_EXPIRE_SECONDS,
     QUEUE_KEY,
+    SUPPORTED_COMMANDS,
     TASKS_HASH,
     Control,
     SchedulerOffline,
@@ -231,6 +236,106 @@ class MaintenanceTest(ControlTestBase):
         self.assertEqual(self.control.queue_length(), 2)
         self.assertEqual(self.control.clear_queue(), 2)
         self.assertEqual(self.control.queue_length(), 0)
+
+
+class ExtendedCommandsTest(ControlTestBase):
+    """v3.1 新增命令：source_check / region_backfill / anonymity_backfill。"""
+
+    def test_supported_commands(self):
+        self.assertEqual(sorted(SUPPORTED_COMMANDS),
+                         sorted([COMMAND_FETCH, COMMAND_CHECK, COMMAND_SOURCE_CHECK,
+                                 COMMAND_REGION_BACKFILL, COMMAND_ANONYMITY_BACKFILL]))
+
+    def test_enqueue_new_commands(self):
+        self.go_online()
+        for command in (COMMAND_SOURCE_CHECK, COMMAND_REGION_BACKFILL,
+                        COMMAND_ANONYMITY_BACKFILL):
+            with self.subTest(command=command):
+                task = self.control.enqueue(command)
+                self.assertEqual(task["command"], command)
+                self.assertEqual(task["state"], "queued")
+        self.assertEqual(self.control.queue_length(), 3)
+
+    def test_dedup_per_command(self):
+        self.go_online()
+        region = self.control.enqueue(COMMAND_REGION_BACKFILL)
+        again = self.control.enqueue(COMMAND_REGION_BACKFILL)
+        anon = self.control.enqueue(COMMAND_ANONYMITY_BACKFILL)
+        self.assertEqual(region["task_id"], again["task_id"])
+        self.assertTrue(again["dedup"])
+        self.assertNotEqual(region["task_id"], anon["task_id"])
+
+    def test_poll_and_complete_new_commands(self):
+        self.go_online()
+        task = self.control.enqueue(COMMAND_REGION_BACKFILL)
+        polled = self.control.poll(limit=5)
+        self.assertEqual(polled[0]["command"], COMMAND_REGION_BACKFILL)
+        completed = self.control.complete(task["task_id"], result={"resolved": 3})
+        self.assertEqual(completed["state"], "done")
+        self.assertEqual(completed["result"], {"resolved": 3})
+
+
+class SchedulerJobRegistrationTest(unittest.TestCase):
+    """调度器新增任务注册/热更新（helper/scheduler.py run_config_watch_job）。"""
+
+    def setUp(self):
+        self.redis = support.flush_redis()
+        self.conf = ConfigHandler()
+        self.conf._invalidate_cache()
+        from apscheduler.schedulers.background import BackgroundScheduler
+
+        self.scheduler = BackgroundScheduler()
+
+    def tearDown(self):
+        try:
+            self.scheduler.remove_all_jobs()
+            if self.scheduler.running:
+                self.scheduler.shutdown(wait=False)
+        except Exception:
+            pass
+        try:
+            self.conf.reset(None, updated_by="test-scheduler")
+        finally:
+            self.conf._invalidate_cache()
+            support.flush_redis()
+
+    def _jobs(self):
+        return {job.id: job for job in self.scheduler.get_jobs()}
+
+    def test_registers_new_backfill_jobs(self):
+        import helper.scheduler as scheduler_module
+
+        scheduler_module.run_config_watch_job(self.scheduler)
+        jobs = self._jobs()
+        self.assertIn(scheduler_module.JOB_REGION_BACKFILL, jobs)
+        self.assertIn(scheduler_module.JOB_ANON_BACKFILL, jobs)
+        self.assertIn(scheduler_module.JOB_FETCH, jobs)
+        self.assertEqual(jobs[scheduler_module.JOB_REGION_BACKFILL].trigger.interval.total_seconds(),
+                         int(self.conf.regionBackfillInterval) * 60)
+        self.assertEqual(jobs[scheduler_module.JOB_ANON_BACKFILL].trigger.interval.total_seconds(),
+                         int(self.conf.anonymityBackfillInterval) * 60)
+
+    def test_config_change_reschedules(self):
+        import helper.scheduler as scheduler_module
+
+        scheduler_module.run_config_watch_job(self.scheduler)
+        support.set_config({"REGION_BACKFILL_INTERVAL": 1,
+                            "ANONYMITY_BACKFILL_INTERVAL": 2})
+        scheduler_module.run_config_watch_job(self.scheduler)
+        jobs = self._jobs()
+        self.assertEqual(jobs[scheduler_module.JOB_REGION_BACKFILL].trigger.interval.total_seconds(), 60)
+        self.assertEqual(jobs[scheduler_module.JOB_ANON_BACKFILL].trigger.interval.total_seconds(), 120)
+
+    def test_disabled_backfill_removes_job(self):
+        import helper.scheduler as scheduler_module
+
+        scheduler_module.run_config_watch_job(self.scheduler)
+        support.set_config({"REGION_BACKFILL_ENABLED": False,
+                            "ANONYMITY_BACKFILL_ENABLED": False})
+        scheduler_module.run_config_watch_job(self.scheduler)
+        jobs = self._jobs()
+        self.assertNotIn(scheduler_module.JOB_REGION_BACKFILL, jobs)
+        self.assertNotIn(scheduler_module.JOB_ANON_BACKFILL, jobs)
 
 
 if __name__ == "__main__":

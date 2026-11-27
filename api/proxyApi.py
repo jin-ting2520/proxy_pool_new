@@ -29,14 +29,16 @@ __author__ = 'jingting'
 import json
 import os
 import platform
+import re
 import threading
 import time
 from collections import Counter
 from datetime import datetime, timedelta
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, render_template, request
 from werkzeug.wrappers import Response
 
+from api import portal
 from api.adminApi import admin_bp
 from handler.adminAuth import AdminAuth
 from handler.configHandler import ConfigHandler
@@ -52,6 +54,7 @@ app = Flask(
     static_folder=os.path.join(BASE_DIR, "static"),
     template_folder=os.path.join(BASE_DIR, "templates"),
 )
+
 conf = ConfigHandler()
 proxy_handler = ProxyHandler()
 
@@ -100,21 +103,40 @@ app.register_blueprint(admin_bp)
 _count_cache = {"ts": 0.0, "data": None}
 _count_cache_lock = threading.Lock()
 
-api_list = [
-    {"作者github": "https://github.com/jin-ting2520/proxy_pool_new"},
-    {"url": "/get", "params": "type: '代理类型(单选 具体说明见github说明)：http|httptohttps|https|socks4|socks4tohttps|socks5|socks5tohttps', region: '代理地区(只支持中文)  e.g. 香港', anonymous: '匿名级别：0，1，2'", "desc": "get a proxy"},
-    {"url": "/gettxt", "params": "同上", "desc": "get a proxy by txt"},
-    {"url": "/pop", "params": "同上", "desc": "get and delete a proxy"},
-    {"url": "/poptxt", "params": "同上", "desc": "get and delete a proxy by txt"},
-    {"url": "/delete", "params": "proxy: 'e.g. 127.0.0.1:8080'", "desc": "delete an unable proxy"},
-    {"url": "/all", "params": "type/region/anonymous", "desc": "get all proxy from proxy pool"},
-    {"url": "/alltxt", "params": "type/region/anonymous", "desc": "get all proxy from proxy pool by txt"},
-    {"url": "/count", "params": "", "desc": "return proxy count"},
-    {"url": "/stats", "params": "", "desc": "proxy pool statistics summary"},
-    {"url": "/health", "params": "", "desc": "health check"},
-    {"url": "/metrics", "params": "", "desc": "prometheus metrics"},
-    {"url": "/admin", "params": "", "desc": "admin dashboard"},
-]
+# 公共接口元数据（由 api/portal.py 统一维护；旧版 JSON 结构按需生成）
+api_list = []
+
+
+# ---------------------------------------------------------------------- #
+# 公共接口开关
+# ---------------------------------------------------------------------- #
+def _api_guard(config_key, path):
+    """接口关闭时返回统一 403 响应（可在管理后台「API 门户与接口开关」中配置）。"""
+    try:
+        enabled = bool(conf.get(config_key))
+    except Exception:
+        enabled = True
+    if enabled:
+        return None
+    return {"code": "api_disabled", "error": "接口 %s 已关闭，可在管理后台实时配置中开启" % path}, 403
+
+
+def _portal_page():
+    """渲染 API 门户页面（模板缺失时优雅降级）。"""
+    payload = portal.portal_payload(conf)
+    try:
+        return render_template("api_portal.html",
+                               portal_json=json.dumps(payload, ensure_ascii=False),
+                               version=VERSION)
+    except Exception as exc:  # 模板缺失/语法错误时返回可读提示，不影响 API
+        logging.getLogger(__name__).warning("API 门户模板渲染失败: %s", exc)
+        return render_template("api_portal.html", portal_json=json.dumps(payload, ensure_ascii=False),
+                               version=VERSION) if False else Response(
+            "<!doctype html><meta charset='utf-8'><title>ProxyPool API</title>"
+            "<body style='font-family:sans-serif;background:#0f172a;color:#e2e8f0;padding:40px'>"
+            "<h1>ProxyPool API</h1><p>API 门户模板缺失，请使用 <a style='color:#38bdf8' "
+            "href='/api/portal'>/api/portal</a> 获取接口元数据（JSON）。</p></body>",
+            content_type="text/html; charset=utf-8")
 
 
 # ---------------------------------------------------------------------- #
@@ -205,22 +227,51 @@ def _ensure_server_heartbeat(force=False):
 # 公共 API
 # ---------------------------------------------------------------------- #
 def _proxy_filters():
-    proxy_type = request.args.get("type", "").lower()
-    region = request.args.get("region", "").lower()
+    """解析公共接口查询参数；type 支持逗号分隔多选（v3.1）。"""
+    raw_type = (request.args.get("type") or "").strip().lower()
+    proxy_type = [part for part in re.split(r"[,\s]+", raw_type) if part]
+    region = (request.args.get("region") or "").strip().lower()
     try:
-        anonymous = int(request.args.get("anonymous", "").lower())
+        anonymous = int((request.args.get("anonymous") or "").strip().lower())
     except (TypeError, ValueError):
         anonymous = -1
-    return proxy_type, region, anonymous
+    return (proxy_type or ""), region, anonymous
 
 
 @app.route('/')
 def index():
-    return {'url': api_list}
+    """根路径：浏览器访问展示可视化 API 门户，API 客户端仍返回 JSON（内容协商）。"""
+    enabled = portal.portal_enabled(conf)
+    if enabled and portal.wants_html(request):
+        return _portal_page()
+    payload = portal.portal_payload(conf)
+    if not enabled:
+        payload["endpoints"] = []
+    return {"url": portal.legacy_api_list(payload), "portal": "/api/portal", "version": VERSION}
+
+
+@app.route('/docs')
+@app.route('/api/docs')
+def docs():
+    """可视化 API 门户（固定 HTML）。"""
+    if not portal.portal_enabled(conf):
+        return Response("API 门户已关闭", status=404, content_type="text/plain; charset=utf-8")
+    return _portal_page()
+
+
+@app.route('/api/portal')
+def api_portal():
+    """API 门户元数据（前端渲染/外部集成使用）。"""
+    if not portal.portal_enabled(conf):
+        return {"code": "portal_disabled", "error": "API 门户已关闭"}, 404
+    return jsonify(portal.portal_payload(conf))
 
 
 @app.route('/get/')
 def get():
+    disabled = _api_guard("API_GET_ENABLED", "/get")
+    if disabled:
+        return disabled
     proxy_type, region, anonymous = _proxy_filters()
     proxy = proxy_handler.get(proxy_type, region, anonymous)
     return proxy.to_dict if proxy else {"code": 0, "src": "no proxy"}
@@ -228,6 +279,9 @@ def get():
 
 @app.route('/gettxt/')
 def gettxt():
+    disabled = _api_guard("API_GETTXT_ENABLED", "/gettxt")
+    if disabled:
+        return disabled
     proxy_type, region, anonymous = _proxy_filters()
     proxy = proxy_handler.get(proxy_type, region, anonymous)
     return proxy._proxy if proxy else {"code": 0, "src": "no proxy"}
@@ -235,6 +289,9 @@ def gettxt():
 
 @app.route('/pop/')
 def pop():
+    disabled = _api_guard("API_POP_ENABLED", "/pop")
+    if disabled:
+        return disabled
     proxy_type, region, anonymous = _proxy_filters()
     proxy = proxy_handler.pop(proxy_type, region, anonymous)
     return proxy.to_dict if proxy else {"code": 0, "src": "no proxy"}
@@ -242,6 +299,9 @@ def pop():
 
 @app.route('/poptxt/')
 def poptxt():
+    disabled = _api_guard("API_POPTXT_ENABLED", "/poptxt")
+    if disabled:
+        return disabled
     proxy_type, region, anonymous = _proxy_filters()
     proxy = proxy_handler.pop(proxy_type, region, anonymous)
     return proxy._proxy if proxy else {"code": 0, "src": "no proxy"}
@@ -249,12 +309,18 @@ def poptxt():
 
 @app.route('/refresh/')
 def refresh():
+    disabled = _api_guard("API_REFRESH_ENABLED", "/refresh")
+    if disabled:
+        return disabled
     # 守护程序会定时执行抓取；这里仅保持旧版返回，避免公开接口被用来频繁触发抓取
     return 'success'
 
 
 @app.route('/all/')
 def getAll():
+    disabled = _api_guard("API_ALL_ENABLED", "/all")
+    if disabled:
+        return disabled
     proxy_type, region, anonymous = _proxy_filters()
     proxies = proxy_handler.getAll(proxy_type, region, anonymous)
     return jsonify([_.to_dict for _ in proxies])
@@ -262,6 +328,9 @@ def getAll():
 
 @app.route('/alltxt/')
 def getAllTxt():
+    disabled = _api_guard("API_ALLTXT_ENABLED", "/alltxt")
+    if disabled:
+        return disabled
     proxy_type, region, anonymous = _proxy_filters()
     proxies = proxy_handler.getAll(proxy_type, region, anonymous)
     return '\n'.join([str(_.proxy) for _ in proxies])
@@ -279,6 +348,9 @@ def _public_write_allowed():
 
 @app.route('/delete/', methods=['GET'])
 def delete():
+    disabled = _api_guard("API_DELETE_ENABLED", "/delete")
+    if disabled:
+        return disabled
     if not _public_write_allowed():
         return {"code": 0, "src": "public write disabled, please use admin dashboard"}, 403
     proxy = request.args.get('proxy')
@@ -290,6 +362,9 @@ def delete():
 
 @app.route('/cleardb/', methods=['GET'])
 def cleardb():
+    disabled = _api_guard("API_CLEARDB_ENABLED", "/cleardb")
+    if disabled:
+        return disabled
     if not _public_write_allowed():
         return {"code": 0, "src": "public write disabled, please use admin dashboard"}, 403
     status = proxy_handler.cleardb()
@@ -362,6 +437,9 @@ def _build_count_data():
 
 @app.route('/count/')
 def getCount():
+    disabled = _api_guard("API_COUNT_ENABLED", "/count")
+    if disabled:
+        return disabled
     data = _build_count_data()
     return {
         "proxy_type": data["proxy_type"],
@@ -372,6 +450,9 @@ def getCount():
 
 @app.route('/stats/')
 def getStats():
+    disabled = _api_guard("API_STATS_ENDPOINT_ENABLED", "/stats")
+    if disabled:
+        return disabled
     data = _build_count_data()
     sources_summary = {}
     try:
@@ -386,6 +467,9 @@ def getStats():
 
 @app.route('/version/')
 def getVersion():
+    disabled = _api_guard("API_VERSION_ENABLED", "/version")
+    if disabled:
+        return disabled
     return {"version": VERSION, "started_at": APPLICATION_STARTED_AT,
             "uptime_seconds": int(time.time() - APPLICATION_STARTED_EPOCH)}
 
@@ -393,6 +477,9 @@ def getVersion():
 @app.route('/health')
 @app.route('/health/')
 def health():
+    disabled = _api_guard("API_HEALTH_ENABLED", "/health")
+    if disabled:
+        return disabled
     """健康检查：Redis 可用 + 代理池可读 + 调度器心跳（调度器离线不影响 API，仅标记）。"""
     payload = {
         "status": "ok",
@@ -433,6 +520,9 @@ def health():
 @app.route('/metrics')
 @app.route('/metrics/')
 def metrics():
+    disabled = _api_guard("API_METRICS_ENABLED", "/metrics")
+    if disabled:
+        return disabled
     """Prometheus 文本格式指标。"""
     lines = []
 
@@ -542,7 +632,7 @@ def _init_runtime():
         from handler.sourceHandler import SourceHandler
         missing = SourceHandler.discover_builtin_methods()
         if missing:
-            print("警告: 以下内置抓取方法未在 fetcher/sourceMeta.py 登记，管理后台将无法管理: %s"
+            print("警告: 以下内置抓取源种子缺少 URL，请检查 fetcher/sourceMeta.py: %s"
                   % ", ".join(missing))
     except Exception:
         pass

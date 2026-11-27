@@ -35,9 +35,11 @@ from apscheduler.executors.pool import ThreadPoolExecutor as ApThreadPoolExecuto
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from helper.alert import alert_pool_too_small, alert_source_failing
+from helper.anonymity import backfill_anonymity
 from helper.check import Checker
 from helper.control import Control
 from helper.fetch import Fetcher
+from helper.region import backfill_regions
 from helper.sourceChecker import CheckRunning, SourceChecker
 from handler.configHandler import ConfigHandler
 from handler.logHandler import LogHandler
@@ -61,6 +63,8 @@ JOB_HEARTBEAT = "scheduler_heartbeat"
 JOB_CONTROL = "control_loop"
 JOB_CONFIG = "config_watch"
 JOB_MAINTENANCE = "maintenance"
+JOB_REGION_BACKFILL = "region_backfill"
+JOB_ANON_BACKFILL = "anonymity_backfill"
 
 SCHEDULER_STARTED_AT = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 SCHEDULER_STARTED_EPOCH = time.time()
@@ -264,6 +268,30 @@ def run_snapshot_job():
         log.warning("代理池快照失败: %s", exc)
 
 
+def run_region_backfill_job():
+    """地区回填任务：批量修复代理池中地区未知的代理（ip-api batch 优先）。"""
+    try:
+        result = backfill_regions()
+        if result.get("checked"):
+            log.info("[%s] RegionBackfill: checked=%s resolved=%s failed=%s duration=%sms",
+                     _now(), result.get("checked"), result.get("resolved"),
+                     result.get("failed"), result.get("duration_ms"))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("地区回填任务失败: %s", exc)
+
+
+def run_anonymity_backfill_job():
+    """匿名级别回填任务：修复历史"未知/非HTTP代理"数据。"""
+    try:
+        result = backfill_anonymity()
+        if result.get("checked"):
+            log.info("[%s] AnonymityBackfill: checked=%s resolved=%s failed=%s duration=%sms",
+                     _now(), result.get("checked"), result.get("resolved"),
+                     result.get("failed"), result.get("duration_ms"))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("匿名级别回填任务失败: %s", exc)
+
+
 def run_heartbeat_job(scheduler):
     """写调度器心跳（含任务下次运行时间），供管理后台判断在线状态。"""
     try:
@@ -310,6 +338,10 @@ def run_control_job():
                 elif command == "source_check":
                     checker = SourceChecker()
                     result = checker.start_async(trigger="manual")
+                elif command == "region_backfill":
+                    result = backfill_regions()
+                elif command == "anonymity_backfill":
+                    result = backfill_anonymity()
                 else:
                     raise ValueError("不支持的命令: %s" % command)
                 control.complete(task_id, result=result)
@@ -380,6 +412,12 @@ def run_config_watch_job(scheduler):
                             enabled=bool(conf.sourceCheckEnabled))
         ensure_interval_job(scheduler, JOB_SNAPSHOT, run_snapshot_job,
                             int(conf.snapshotInterval) * 60, "system_pool", "池快照")
+        ensure_interval_job(scheduler, JOB_REGION_BACKFILL, run_region_backfill_job,
+                            int(conf.regionBackfillInterval) * 60, "system_pool", "地区回填",
+                            enabled=bool(conf.regionBackfillEnabled))
+        ensure_interval_job(scheduler, JOB_ANON_BACKFILL, run_anonymity_backfill_job,
+                            int(conf.anonymityBackfillInterval) * 60, "system_pool", "匿名回填",
+                            enabled=bool(conf.anonymityBackfillEnabled))
         ensure_interval_job(scheduler, JOB_HEARTBEAT, run_heartbeat_job,
                             int(conf.heartbeatInterval), "system_pool", "心跳",
                             args=(scheduler,))
@@ -498,6 +536,18 @@ def runScheduler():
                       id=JOB_SNAPSHOT, name="池快照", executor="system_pool",
                       next_run_time=now + timedelta(seconds=30),
                       max_instances=1, coalesce=True, replace_existing=True)
+    if bool(conf.regionBackfillEnabled):
+        scheduler.add_job(run_region_backfill_job, "interval",
+                          seconds=int(conf.regionBackfillInterval) * 60,
+                          id=JOB_REGION_BACKFILL, name="地区回填", executor="system_pool",
+                          next_run_time=now + timedelta(seconds=45),
+                          max_instances=1, coalesce=True, replace_existing=True)
+    if bool(conf.anonymityBackfillEnabled):
+        scheduler.add_job(run_anonymity_backfill_job, "interval",
+                          seconds=int(conf.anonymityBackfillInterval) * 60,
+                          id=JOB_ANON_BACKFILL, name="匿名回填", executor="system_pool",
+                          next_run_time=now + timedelta(seconds=90),
+                          max_instances=1, coalesce=True, replace_existing=True)
     scheduler.add_job(run_heartbeat_job, "interval", seconds=int(conf.heartbeatInterval),
                       id=JOB_HEARTBEAT, name="心跳", executor="system_pool",
                       next_run_time=now + timedelta(seconds=2),

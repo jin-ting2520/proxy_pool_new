@@ -1,7 +1,7 @@
 FROM python:3.12-alpine
 
 LABEL maintainer="jingting"
-LABEL description="ProxyPool with admin dashboard (proxy_pool_new v3.0)"
+LABEL description="ProxyPool with admin dashboard & configurable sources (proxy_pool_new v3.1)"
 
 WORKDIR /proxy-pool-new
 

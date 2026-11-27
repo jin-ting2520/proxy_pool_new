@@ -46,6 +46,22 @@ def startCheck():
     run_check_once(trigger="cli")
 
 
+def startRegionBackfill(limit=None):
+    __beforeStart()
+    from helper.region import backfill_regions
+    result = backfill_regions(limit)
+    log.info("地区回填完成: %s", result)
+    return result
+
+
+def startAnonymityBackfill(limit=None):
+    __beforeStart()
+    from helper.anonymity import backfill_anonymity
+    result = backfill_anonymity(limit)
+    log.info("匿名级别回填完成: %s", result)
+    return result
+
+
 def startSourceCheck(names=None):
     __beforeStart()
     from helper.sourceChecker import SourceChecker

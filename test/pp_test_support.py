@@ -56,6 +56,13 @@ def get_redis():
     return redis.Redis.from_url(REDIS_URL, decode_responses=True)
 
 
+def current_version():
+    """返回当前项目版本号（从 setting.VERSION 读取，避免断言硬编码）。"""
+    import setting
+
+    return setting.VERSION
+
+
 def _invalidate_caches():
     """失效项目内的各类进程内缓存（清理 Redis 后必须调用）。"""
     try:
@@ -69,6 +76,23 @@ def _invalidate_caches():
         from handler.sourceHandler import SourceHandler
 
         SourceHandler._invalidate_cache()
+    except Exception:
+        pass
+    # v3.1 地区查询的进程内二级缓存 / pconline 限流状态
+    try:
+        import helper.region as region
+
+        with region._local_cache_lock:
+            region._local_cache.clear()
+        region._PROVIDER_FAIL_STATE.update({"fails": 0, "skip_until": 0.0, "provider": ""})
+        region._PCONLINE_STATE["last"] = 0.0
+    except Exception:
+        pass
+    # helper.check 内的地区缓存
+    try:
+        import helper.check as check
+
+        check._REGION_CACHE.clear()
     except Exception:
         pass
     try:
@@ -132,9 +156,9 @@ def force_proxy_cache_refresh():
         pass
 
 
-def insert_proxy(proxy, proxy_type=None, region="", anonymous="非HTTP代理",
+def insert_proxy(proxy, proxy_type=None, region="", anonymous=-1,
                  source="", check_count=0, fail_count=0, last_status=True,
-                 last_time=""):
+                 last_time="", anonymous_time="", region_time=""):
     """向 4 号库 use_proxy hash 写入一个代理对象（测试数据构造）。"""
     from handler.proxyHandler import ProxyHandler
     from helper.proxy import Proxy
@@ -149,10 +173,34 @@ def insert_proxy(proxy, proxy_type=None, region="", anonymous="非HTTP代理",
         check_count=check_count,
         last_status=last_status,
         last_time=last_time or time.strftime("%Y-%m-%d %H:%M:%S"),
+        anonymous_time=anonymous_time,
+        region_time=region_time,
     )
     ProxyHandler().put(item)
     force_proxy_cache_refresh()
     return item
+
+
+def init_sources():
+    """创建 SourceHandler（触发 v3.1 内置源种子初始化）并返回实例。"""
+    from handler.sourceHandler import SourceHandler
+
+    SourceHandler._invalidate_cache()
+    return SourceHandler()
+
+
+def builtin_meta():
+    """返回当前内置源种子列表（fetcher/sourceMeta.BUILTIN_SOURCES）。"""
+    from fetcher.sourceMeta import BUILTIN_SOURCES
+
+    return list(BUILTIN_SOURCES)
+
+
+def builtin_names():
+    """返回当前内置源名称列表（动态读取，避免版本升级后硬编码失效）。"""
+    from fetcher.sourceMeta import BUILTIN_SOURCE_NAMES
+
+    return list(BUILTIN_SOURCE_NAMES)
 
 
 def admin_login(client, password=None):

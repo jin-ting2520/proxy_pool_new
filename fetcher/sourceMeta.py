@@ -2,63 +2,261 @@
 """
 -------------------------------------------------
    File Name：     sourceMeta
-   Author :        jingting
-   date：          2026/11/27
-   Description :   内置抓取源元数据（名称、展示名、分类、说明）
+   Description :   内置抓取源种子定义（v3.1：全部配置化，按实测可用性重建）
 
-   与 fetcher/proxyFetcher.py 中的抓取方法一一对应。新增内置抓取方法时，
-   请同时在此登记元数据，否则管理后台无法展示该源（抓取逻辑本身仍可通过
-   兜底扫描发现）。
+   从 v3.1 起，内置抓取源不再由代码写死抓取逻辑，而是以「URL + 解析规则」的
+   数据结构定义（本文件即默认种子），运行时持久化到 Redis 的 proxy_pool:sources，
+   管理后台可像自定义源一样修改 URL/解析规则/请求头/启停等，也可一键恢复默认。
+
+   本版种子基于 2026-11-27 对服务器（含上游代理 36.151.151.100:8521）的实测：
+     - 下线已失效源：站大爷(WAF)、free-proxy-list.net(列表改付费)、稻壳(TLS 故障)、
+       freeproxylist.cc(纯 JS 渲染)、小幻(站点挂)、proxy5(JS 刷新)、proxydb(API 404)
+     - 新增/修复可用源：GitHub raw 大列表（TheSpeedX / B4RC0DE / proxifly / monosans /
+       hookzof / vakhov / roosterkid）、ProxyScrape v2、openproxylist、geonode API、
+       快代理（改为解析 HTML 表格）、my-proxy.com、89ip、齐云、proxy-tools、proxy-list.org 等
+
+   字段说明：
+     name/label/category/description  标识与展示
+     enabled/interval/priority        启用、建议间隔（0=全局）、优先级
+     method/use_proxy/timeout/verify_tls/headers/post_json/delay  请求配置
+     urls/pages/page_start/page_size/{page}/{offset}  抓取地址与分页
+     follow                           二次请求（如列表页 → 详情页）
+     parser                           regex | json | json_embed | xpath | xpath_js | base64_regex | text
+     regex/json_path/json_*_field/xpath_* 解析规则
+     default_port                     端口固定时使用（如代理列表只给 IP）
+     concurrency/max_items            单源并发/保留上限（0=使用全局配置）
+
+   解析规则示例：
+     regex        : "\\d{1,3}(\\.\\d{1,3}){3}:\\d+"（有捕获组时取前两组拼 ip:port）
+     json         : json_path="data"、json_ip_field="ip"、json_port_field="port"
+     json_embed   : regex 先取出页面中的 JSON 文本，再按 json_*_field 解析
+     xpath        : xpath_rows="//table//tr"、xpath_ip="./td[1]/text()"、xpath_port="./td[2]/text()"
+     xpath_js     : 行内 JS 表达式还原 IP（如 proxynova），xpath_ip 指向 script 文本
+     base64_regex : regex 捕获 base64 字符串后解码再提取
 -------------------------------------------------
    Change Activity:
-                   2026/11/27: 新增
+                   2026/11/27: v3.1 内置源配置化并按实测重建（下线失效源、新增可用源）
 -------------------------------------------------
 """
 
-# 内置抓取源元数据：name 必须与 ProxyFetcher 中的静态方法同名
+SOURCE_SEED_VERSION = "3.1.0"
+
+SOURCE_CATEGORIES = ["国内", "国外", "开源列表", "其他"]
+
+DEFAULT_SOURCE_INTERVAL = 0
+
+# 默认 IP:PORT 提取正则（严格：IPv4 四段 0-255 + 端口 1-65535）
+DEFAULT_PROXY_REGEX = (
+    r"(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d):"
+    r"(?:6553[0-5]|655[0-2]\d|65[0-4]\d{2}|6[0-4]\d{3}|[1-5]\d{4}|[1-9]\d{3}|[1-9]\d{2}|[1-9]\d|[1-9])"
+    r"(?![0-9])"
+)
+
+PARSER_TYPES = ["regex", "json", "json_embed", "xpath", "xpath_js", "base64_regex", "text"]
+
+REQUEST_METHODS = ["GET", "POST"]
+
+# 常见现代浏览器 UA（部分站点对旧 UA 直接 403）
+MODERN_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+             "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+
+
+def _source(**kwargs):
+    record = {
+        "name": "", "label": "", "category": "其他", "description": "",
+        "enabled": True, "interval": 0, "priority": 0,
+        "method": "GET", "use_proxy": True, "timeout": 15, "verify_tls": False,
+        "headers": {}, "post_json": None, "delay": 0,
+        "urls": [], "pages": 1, "page_start": 1, "page_size": 0,
+        "follow": None, "parser": "regex",
+        "regex": DEFAULT_PROXY_REGEX,
+        "json_path": "", "json_ip_field": "ip", "json_port_field": "port",
+        "json_proxy_field": "",
+        "xpath_rows": "", "xpath_ip": "", "xpath_port": "",
+        "default_port": 0, "encoding": "", "concurrency": 0, "max_items": 0,
+    }
+    record.update(kwargs)
+    return record
+
+
+def _raw_list(name, label, urls, description, max_items=2000, concurrency=3):
+    """GitHub raw / 纯文本列表类源（逐行 ip:port）。"""
+    return _source(
+        name=name, label=label, category="开源列表", description=description,
+        urls=urls, parser="text", use_proxy=True, timeout=20,
+        max_items=max_items, concurrency=concurrency,
+    )
+
+
 BUILTIN_SOURCES = [
-    {"name": "freeProxy01", "label": "站大爷", "category": "国内",
-     "description": "站大爷免费代理 https://www.zdaye.com/dayProxy.html"},
-    {"name": "freeProxy02", "label": "FreeProxyList", "category": "国外",
-     "description": "free-proxy-list.net 免费代理列表"},
-    {"name": "freeProxy03", "label": "快代理", "category": "国内",
-     "description": "快代理免费代理列表 https://www.kuaidaili.com"},
-    {"name": "freeProxy04", "label": "稻壳代理", "category": "国内",
-     "description": "稻壳代理开放数据 https://www.docip.net"},
-    {"name": "freeProxy05", "label": "ProxyList", "category": "国外",
-     "description": "proxy-list.org 免费代理列表"},
-    {"name": "freeProxy06", "label": "ProxyListPlus", "category": "国外",
-     "description": "list.proxylistplus.com HTTP/SOCKS 列表"},
-    {"name": "freeProxy07", "label": "Geonode", "category": "国外",
-     "description": "proxylist.geonode.com 开放 API"},
-    {"name": "freeProxy08", "label": "FreeProxyWorld", "category": "国外",
-     "description": "freeproxy.world 免费代理列表"},
-    {"name": "freeProxy09", "label": "FreeProxyListCC", "category": "国外",
-     "description": "freeproxylist.cc 服务器列表"},
-    {"name": "freeProxy10", "label": "ProxyTools", "category": "国内",
-     "description": "cn.proxy-tools.com 免费代理"},
-    {"name": "freeProxy11", "label": "小幻代理", "category": "国内",
-     "description": "ip.ihuan.me 今日代理"},
-    {"name": "freeProxy12", "label": "89免费代理", "category": "国内",
-     "description": "89ip.cn 免费代理列表"},
-    {"name": "freeProxy13", "label": "齐云代理", "category": "国内",
-     "description": "qiyunip.com 免费代理"},
-    {"name": "freeProxy14", "label": "Proxy5", "category": "国外",
-     "description": "proxy5.net 免费代理列表"},
-    {"name": "freeProxy15", "label": "ProxyNova", "category": "国外",
-     "description": "proxynova.com 代理列表（JS 混淆解码）"},
-    {"name": "freeProxy16", "label": "ProxyDB", "category": "国外",
-     "description": "proxydb.net 开放接口"},
-    {"name": "customProxy01", "label": "开源代理列表合集", "category": "开源列表",
-     "description": "GitHub / proxy-list.download / proxyscrape / openproxylist 等 16 个公开列表"},
+    # ---------------- 国内站点 ----------------
+    _source(
+        name="kuaidaili", label="快代理（反爬暂停）", category="国内", enabled=False,
+        description="快代理免费代理：站点已启用 JS 反爬挑战（返回挑战页），默认停用；如站点恢复可在后台启用或改 URL",
+        urls=["https://www.kuaidaili.com/free/inha/{page}/",
+              "https://www.kuaidaili.com/free/intr/{page}/"],
+        pages=3, page_start=1, use_proxy=False, timeout=15, delay=3, concurrency=1,
+        headers={"Referer": "https://www.kuaidaili.com/", "User-Agent": MODERN_UA},
+        parser="xpath", xpath_rows="//table//tr",
+        xpath_ip="./td[1]/text()", xpath_port="./td[2]/text()",
+    ),
+    _source(
+        name="ip89", label="89免费代理", category="国内",
+        description="89ip.cn 免费代理列表（HTML 表格）",
+        urls=["https://www.89ip.cn/",
+              "https://www.89ip.cn/index_2.html",
+              "https://www.89ip.cn/index_3.html",
+              "https://www.89ip.cn/index_4.html",
+              "https://www.89ip.cn/index_5.html"],
+        use_proxy=False, timeout=15, concurrency=2,
+        parser="xpath", xpath_rows="//table//tr",
+        xpath_ip="./td[1]/text()", xpath_port="./td[2]/text()",
+    ),
+    _source(
+        name="proxyTools", label="ProxyTools", category="国内",
+        description="cn.proxy-tools.com 免费代理（列表仅 IP，端口固定 80）",
+        urls=["https://cn.proxy-tools.com/proxy",
+              "https://cn.proxy-tools.com/proxy?page=2",
+              "https://cn.proxy-tools.com/proxy?page=3",
+              "https://cn.proxy-tools.com/proxy?page=4",
+              "https://cn.proxy-tools.com/proxy?page=5"],
+        use_proxy=True, timeout=15, concurrency=2,
+        parser="xpath", xpath_rows="//table//tr",
+        xpath_ip="./td[1]/text()", xpath_port="", default_port=80,
+    ),
+    _source(
+        name="qiyunip", label="齐云代理", category="国内",
+        description="qiyunip.com 免费代理（HTML 表格）",
+        urls=["https://www.qiyunip.com/freeProxy/"],
+        use_proxy=False, timeout=15,
+        parser="xpath", xpath_rows="//table//tr",
+        xpath_ip="./th[1]/text()", xpath_port="./th[2]/text()",
+    ),
+
+    # ---------------- 国外站点 / API ----------------
+    _source(
+        name="proxyListOrg", label="ProxyList.org", category="国外",
+        description="proxy-list.org 免费代理（base64 编码）",
+        urls=["https://proxy-list.org/english/index.php?p={page}"],
+        pages=5, page_start=1, use_proxy=True, timeout=20, concurrency=3,
+        parser="base64_regex", regex=r"Proxy\('([^']+)'\)",
+    ),
+    _source(
+        name="proxyListPlus", label="ProxyListPlus（暂停）", category="国外", enabled=False,
+        description="list.proxylistplus.com HTTP/SOCKS 列表：实测经代理已无可解析数据，默认停用",
+        urls=["https://list.proxylistplus.com/Fresh-HTTP-Proxy-List-{page}",
+              "https://list.proxylistplus.com/SSL-List-{page}",
+              "https://list.proxylistplus.com/Socks-List-{page}"],
+        pages=2, page_start=1, use_proxy=True, timeout=20, concurrency=2,
+        parser="xpath", xpath_rows="//table//tr",
+        xpath_ip=".//td[1]/text()", xpath_port=".//td[2]/text()",
+    ),
+    _source(
+        name="geonode", label="Geonode API", category="国外",
+        description="proxylist.geonode.com 开放 API（带匿名级/国家元数据）",
+        urls=[
+            "https://proxylist.geonode.com/api/proxy-list?limit=500&page={page}"
+            "&sort_by=lastChecked&sort_type=desc&protocols=http,https",
+            "https://proxylist.geonode.com/api/proxy-list?limit=500&page={page}"
+            "&sort_by=lastChecked&sort_type=desc&protocols=socks5",
+        ],
+        pages=2, page_start=1, use_proxy=True, timeout=25, concurrency=2,
+        parser="json", json_path="data",
+        json_ip_field="ip", json_port_field="port",
+    ),
+    _source(
+        name="freeProxyWorld", label="FreeProxyWorld", category="国外",
+        description="freeproxy.world 免费代理列表（HTML 表格）",
+        urls=["https://www.freeproxy.world/?type=&anonymity=&country=&speed=&port=&page={page}"],
+        pages=3, page_start=1, use_proxy=True, timeout=20, concurrency=2,
+        parser="xpath", xpath_rows="//table//tr",
+        xpath_ip="./td[1]/text()", xpath_port="./td[2]/a/text()",
+    ),
+    _source(
+        name="proxyNova", label="ProxyNova", category="国外",
+        description="proxynova.com 代理列表（IP 经 JS atob 混淆，需 quickjs 或内置降级解码）",
+        urls=["https://www.proxynova.com/proxy-server-list/"],
+        use_proxy=True, timeout=20,
+        parser="xpath_js", xpath_rows="//*[@id='tbl_proxy_list']/tbody/tr",
+        xpath_ip="./td[1]//script/text()", xpath_port="./td[2]/text()",
+    ),
+    _source(
+        name="myProxyCom", label="My-Proxy", category="国外",
+        description="my-proxy.com 免费代理列表（静态 HTML，正文逐行 ip:port）",
+        urls=["https://www.my-proxy.com/free-proxy-list.html"],
+        use_proxy=True, timeout=20,
+        parser="regex", regex=r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d+",
+    ),
+
+    # ---------------- GitHub raw 开源列表 ----------------
+    _raw_list(
+        "speedxList", "TheSpeedX/PROXY-List",
+        ["https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
+         "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks4.txt",
+         "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt"],
+        "GitHub TheSpeedX/PROXY-List（HTTP/SOCKS4/SOCKS5，实测 ~7500 条）",
+        max_items=2000, concurrency=3,
+    ),
+    _raw_list(
+        "b4rc0deList", "B4RC0DE-TM/proxy-list",
+        ["https://raw.githubusercontent.com/B4RC0DE-TM/proxy-list/main/HTTP.txt"],
+        "GitHub B4RC0DE-TM 代理列表（HTTP，实测 ~3185 条）",
+        max_items=1500, concurrency=1,
+    ),
+    _raw_list(
+        "hookzofSocks5", "hookzof/socks5_list",
+        ["https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt"],
+        "GitHub hookzof SOCKS5 列表（实测 ~5788 条，需限量）",
+        max_items=1500, concurrency=1,
+    ),
+    _raw_list(
+        "monosansList", "monosans/proxy-list",
+        ["https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
+         "https://cdn.jsdelivr.net/gh/monosans/proxy-list@main/proxies/http.txt",
+         "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt"],
+        "GitHub monosans 代理列表（HTTP/SOCKS5，raw + jsDelivr 镜像兜底）",
+        max_items=1500, concurrency=2,
+    ),
+    _raw_list(
+        "proxiflyList", "proxifly/free-proxy-list",
+        ["https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt",
+         "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks4/data.txt",
+         "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt"],
+        "GitHub proxifly 免费代理列表（HTTP/SOCKS4/SOCKS5，文本带协议前缀自动容错）",
+        max_items=2000, concurrency=3,
+    ),
+    _raw_list(
+        "proxyscrapeList", "ProxyScrape v2",
+        ["https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=10000&country=all&ssl=all&anonymity=all",
+         "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks4&timeout=10000&country=all",
+         "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=10000&country=all"],
+        "ProxyScrape v2 开放接口（HTTP/SOCKS4/SOCKS5）",
+        max_items=1000, concurrency=3,
+    ),
+    _raw_list(
+        "openproxylist", "openproxylist.xyz",
+        ["https://api.openproxylist.xyz/http.txt",
+         "https://api.openproxylist.xyz/socks4.txt",
+         "https://api.openproxylist.xyz/socks5.txt"],
+        "openproxylist.xyz 大列表（量大噪声多，已限额取样）",
+        max_items=1000, concurrency=3,
+    ),
+    _raw_list(
+        "vakhovList", "vakhov/fresh-proxy-list",
+        ["https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/http.txt",
+         "https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/socks4.txt"],
+        "GitHub vakhov 每日代理列表（HTTP/SOCKS4）",
+        max_items=1000, concurrency=2,
+    ),
+    _raw_list(
+        "roosterkidList", "roosterkid/openproxylist",
+        ["https://raw.githubusercontent.com/roosterkid/openproxylist/main/HTTPS_RAW.txt",
+         "https://raw.githubusercontent.com/roosterkid/openproxylist/main/SOCKS5_RAW.txt"],
+        "GitHub roosterkid 代理列表（HTTPS/SOCKS5）",
+        max_items=500, concurrency=2,
+    ),
 ]
 
 BUILTIN_INDEX = {item["name"]: item for item in BUILTIN_SOURCES}
 
 BUILTIN_SOURCE_NAMES = [item["name"] for item in BUILTIN_SOURCES]
-
-# 自定义源分类（管理后台下拉选项）
-SOURCE_CATEGORIES = ["国内", "国外", "开源列表", "其他"]
-
-# 自定义源默认抓取间隔（分钟，0=跟随全局 FETCH_INTERVAL）
-DEFAULT_SOURCE_INTERVAL = 0

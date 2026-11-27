@@ -115,15 +115,20 @@ class FrontendFilesTest(unittest.TestCase):
         self.assertIn('id="main-view"', html)
 
     def test_no_external_resources(self):
+        # 只拦截「会真正加载外部资源」的引用；示例 URL（如 https://example.com/...）
+        # 属于表单占位/文案，不是外部资源依赖。
         patterns = [
-            r"https?://",
+            r"<(?:script|link|img|iframe)[^>]+(?:src|href)=\"https?://",
+            r"@import\s+(?:url\()?[\"']?https?://",
+            r"url\(\s*[\"']?https?://",
+            r"fetch\(\s*[\"']https?://",
+            r"import\s+[^;]*from\s+[\"']https?://",
             r"//cdn[./]",
             r"cdnjs\.",
             r"unpkg\.com",
             r"jsdelivr",
             r"fonts\.googleapis",
             r"fonts\.gstatic",
-            r"<link[^>]+href=\"//",
         ]
         for path in (ADMIN_HTML, ADMIN_CSS, ADMIN_JS, CHARTS_JS):
             text = read_text(path)
@@ -156,6 +161,41 @@ class FrontendFilesTest(unittest.TestCase):
         for route in ("#/dashboard", "#/sources", "#/config", "#/proxies", "#/logs"):
             with self.subTest(route=route):
                 self.assertIn(route, content)
+
+
+class V31SourceFormContractTest(unittest.TestCase):
+    """v3.1 抓取源配置化：前端表单需覆盖契约 §10.1 的完整字段与解析器。"""
+
+    SOURCE_FIELDS = [
+        "method", "use_proxy", "timeout", "verify_tls", "headers", "post_json",
+        "delay", "urls", "pages", "page_start", "page_size", "follow", "parser",
+        "regex", "json_path", "json_ip_field", "json_port_field",
+        "json_proxy_field", "xpath_rows", "xpath_ip", "xpath_port",
+        "default_port", "encoding", "concurrency", "max_items",
+    ]
+    PARSERS = ["regex", "json", "json_embed", "xpath", "xpath_js",
+               "base64_regex", "text"]
+
+    def test_source_form_fields_present(self):
+        js = read_text(ADMIN_JS)
+        for field in self.SOURCE_FIELDS:
+            with self.subTest(field=field):
+                self.assertIn(field, js, "前端表单缺少字段 %s" % field)
+
+    def test_parser_types_present(self):
+        js = read_text(ADMIN_JS)
+        for parser in self.PARSERS:
+            with self.subTest(parser=parser):
+                self.assertIn("'%s'" % parser, js, "前端缺少解析器 %s" % parser)
+
+    def test_source_reset_action_present(self):
+        js = read_text(ADMIN_JS)
+        self.assertIn("/reset", js)
+        self.assertIn("恢复默认", js)
+        html = read_text(ADMIN_HTML)
+        for button_id in ("btn-region-backfill", "btn-anonymity-backfill"):
+            with self.subTest(button_id=button_id):
+                self.assertIn('id="%s"' % button_id, html)
 
 
 class ChartsLibraryTest(unittest.TestCase):

@@ -1,4 +1,4 @@
-# ProxyPool 部署与运维（v3.0）
+# ProxyPool 部署与运维（v3.1）
 
 本文档记录本项目的 Docker 部署方式、管理后台使用、监控接口与常见运维操作。
 参考部署形态：Debian 12 + Docker Compose，容器名 `proxy_pool_new` / `proxy_pool_redis`，API 端口 5010。
@@ -114,6 +114,8 @@ scrape_configs:
 | proxy_check | 120 分钟 | 代理池存活检测，失败超阈值剔除 |
 | proxy_source_check | 180 分钟 | 抓取源可用性检测，可自动禁用连续失败源 |
 | pool_snapshot | 5 分钟 | 池快照，供管理后台趋势图 |
+| region_backfill | 5 分钟 | 地区回填：批量补齐代理地区（百度→pconline→ip-api batch） |
+| anonymity_backfill | 10 分钟 | 匿名级别回填：修复未知/历史字符串数据 |
 | heartbeat | 10 秒 | 调度器/服务心跳 |
 | control_loop | 3 秒 | 执行管理后台手动下发的命令 |
 | config_watch | 15 秒 | 配置热更新（间隔/开关实时生效） |

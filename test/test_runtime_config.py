@@ -315,5 +315,138 @@ class EnvFallbackTest(ConfigTestBase):
         self.assertIsNone(self.conf.get("NOT_A_REAL_KEY"))
 
 
+class V31ConfigTest(ConfigTestBase):
+    """v3.1 新增配置分组：地区查询 / 匿名检测 / API 门户与接口开关。"""
+
+    NEW_GROUPS = ("region", "anonymity", "api")
+
+    def _items(self):
+        data = self.conf.describe()
+        return {item["key"]: item for group in data["groups"] for item in group["items"]}
+
+    def test_new_groups_present(self):
+        data = self.conf.describe()
+        groups = {group["group"]: group for group in data["groups"]}
+        for name in self.NEW_GROUPS:
+            with self.subTest(group=name):
+                self.assertIn(name, groups)
+                self.assertEqual(groups[name]["label"], GROUP_LABELS[name])
+                self.assertTrue(groups[name]["items"])
+
+    def test_new_item_types_and_ranges(self):
+        items = self._items()
+        expected = {
+            "FETCH_SOURCE_CONCURRENCY": ("int", 1, 20),
+            "FETCH_MAX_PROXIES_PER_SOURCE": ("int", 0, 1000000),
+            "CHECK_USE_EXISTING_TYPES": ("bool", None, None),
+            "REGION_TIMEOUT": ("int", 2, 60),
+            "REGION_CACHE_DAYS": ("int", 0, 365),
+            "REGION_BACKFILL_INTERVAL": ("int", 1, 1440),
+            "ANONYMITY_TIMEOUT": ("int", 1, 60),
+            "ANONYMITY_RECHECK_DAYS": ("int", 0, 365),
+            "ANONYMITY_BACKFILL_BATCH": ("int", 1, 500),
+            "API_PORTAL_ENABLED": ("bool", None, None),
+            "API_PORTAL_TITLE": ("string", None, None),
+            "API_PORTAL_CUSTOM": ("json", None, None),
+            "API_GET_ENABLED": ("bool", None, None),
+        }
+        schema_groups = {item["key"]: item.get("group") for item in CONFIG_SCHEMA}
+        for key, (value_type, minimum, maximum) in expected.items():
+            with self.subTest(key=key):
+                self.assertIn(key, items)
+                self.assertEqual(items[key]["type"], value_type)
+                self.assertEqual(items[key]["min"], minimum)
+                self.assertEqual(items[key]["max"], maximum)
+                self.assertIn(schema_groups[key], ("source", "validator", "region",
+                                                   "anonymity", "api"))
+
+    def test_json_defaults_decoded(self):
+        items = self._items()
+        for key in ("REGION_PROVIDERS", "ANONYMITY_URLS", "API_PORTAL_CUSTOM"):
+            with self.subTest(key=key):
+                self.assertEqual(items[key]["type"], "json")
+                self.assertIsInstance(items[key]["value"], (list, dict))
+        self.assertIsInstance(items[key], dict)
+        self.assertTrue(items["REGION_PROVIDERS"]["value"])
+        self.assertTrue(items["ANONYMITY_URLS"]["value"])
+        self.assertIsInstance(items["ANONYMITY_URLS"]["value"], list)
+        for url in items["ANONYMITY_URLS"]["value"]:
+            self.assertTrue(str(url).startswith(("http://", "https://")))
+
+    def test_default_switch_values(self):
+        items = self._items()
+        self.assertIs(items["CHECK_USE_EXISTING_TYPES"]["value"], True)
+        self.assertIs(items["API_PORTAL_ENABLED"]["value"], True)
+        self.assertIs(items["API_GET_ENABLED"]["value"], True)
+        self.assertIs(items["REGION_BACKFILL_ENABLED"]["value"], True)
+        self.assertIs(items["ANONYMITY_BACKFILL_ENABLED"]["value"], True)
+        self.assertEqual(items["REGION_CACHE_DAYS"]["value"], 30)
+        self.assertEqual(items["ANONYMITY_RECHECK_DAYS"]["value"], 7)
+
+    def test_all_public_api_switches_exist(self):
+        from api.portal import API_ENDPOINTS
+
+        items = self._items()
+        for endpoint in API_ENDPOINTS:
+            key = "API_%s_ENABLED" % endpoint["key"]
+            with self.subTest(key=key):
+                self.assertIn(key, items)
+                self.assertEqual(items[key]["type"], "bool")
+                self.assertIs(items[key]["value"], True)
+
+    def test_valid_writes(self):
+        updated, restart = self.conf.set_many({
+            "CHECK_USE_EXISTING_TYPES": False,
+            "REGION_CACHE_DAYS": 0,
+            "REGION_PROVIDERS": [{"name": "baidu", "type": "baidu", "enabled": True}],
+            "ANONYMITY_URLS": ["http://echo.example/ip"],
+            "API_GET_ENABLED": False,
+            "API_PORTAL_CUSTOM": {"/get": {"label": "自定义"}},
+        })
+        self.assertEqual(sorted(updated), sorted([
+            "CHECK_USE_EXISTING_TYPES", "REGION_CACHE_DAYS", "REGION_PROVIDERS",
+            "ANONYMITY_URLS", "API_GET_ENABLED", "API_PORTAL_CUSTOM",
+        ]))
+        self.assertEqual(restart, [])
+        self.assertFalse(self.conf.get("CHECK_USE_EXISTING_TYPES"))
+        self.assertFalse(self.conf.get("API_GET_ENABLED"))
+        self.assertEqual(self.conf.get("REGION_PROVIDERS")[0]["type"], "baidu")
+        self.assertEqual(self.conf.get("ANONYMITY_URLS"), ["http://echo.example/ip"])
+        self.conf.reset(["CHECK_USE_EXISTING_TYPES", "REGION_CACHE_DAYS",
+                         "REGION_PROVIDERS", "ANONYMITY_URLS", "API_GET_ENABLED",
+                         "API_PORTAL_CUSTOM"])
+        self.assertEqual(self.conf.get("REGION_CACHE_DAYS"), 30)
+        self.assertTrue(self.conf.get("API_GET_ENABLED"))
+
+    def test_invalid_values(self):
+        cases = [
+            ({"REGION_PROVIDERS": []}, "REGION_PROVIDERS"),
+            ({"REGION_PROVIDERS": "not-json"}, "REGION_PROVIDERS"),
+            ({"REGION_PROVIDERS": [{"type": "baidu"}] * 11}, "REGION_PROVIDERS"),
+            ({"REGION_PROVIDERS": [{"name": "x", "type": "unknown"}]}, "REGION_PROVIDERS"),
+            ({"ANONYMITY_URLS": []}, "ANONYMITY_URLS"),
+            ({"ANONYMITY_URLS": ["ftp://x"]}, "ANONYMITY_URLS"),
+            ({"ANONYMITY_URLS": ["http://x"] * 11}, "ANONYMITY_URLS"),
+            ({"API_PORTAL_CUSTOM": [1, 2]}, "API_PORTAL_CUSTOM"),
+            ({"API_PORTAL_CUSTOM": {"get": {"label": "x"}}}, "API_PORTAL_CUSTOM"),
+            ({"API_PORTAL_CUSTOM": {"/get": "bad"}}, "API_PORTAL_CUSTOM"),
+            ({"API_GET_ENABLED": "maybe"}, "API_GET_ENABLED"),
+            ({"REGION_TIMEOUT": 1}, "REGION_TIMEOUT"),
+            ({"ANONYMITY_RECHECK_DAYS": 366}, "ANONYMITY_RECHECK_DAYS"),
+            ({"FETCH_SOURCE_CONCURRENCY": 0}, "FETCH_SOURCE_CONCURRENCY"),
+            ({"CHECK_USE_EXISTING_TYPES": "sometimes"}, "CHECK_USE_EXISTING_TYPES"),
+        ]
+        for values, expected_key in cases:
+            with self.subTest(values=values):
+                with self.assertRaises(ConfigValidationError) as ctx:
+                    self.conf.set_many(values)
+                self.assertIn(expected_key, ctx.exception.errors)
+
+    def test_atomicity_of_new_keys(self):
+        with self.assertRaises(ConfigValidationError):
+            self.conf.set_many({"REGION_TIMEOUT": 10, "ANONYMITY_URLS": []})
+        self.assertEqual(self.conf.get("REGION_TIMEOUT"), 8)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

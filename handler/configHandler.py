@@ -131,6 +131,10 @@ CONFIG_SCHEMA = [
      "min": 1, "max": 1000, "description": "至少抓到多少条格式合法的代理才算该源可用"},
     {"key": "SOURCE_AUTO_DISABLE_THRESHOLD", "label": "自动禁用阈值", "group": "source", "type": "int",
      "min": 0, "max": 100, "description": "连续失败多少次自动禁用抓取源，0 表示不自动禁用"},
+    {"key": "FETCH_SOURCE_CONCURRENCY", "label": "单源 URL 并发数", "group": "source", "type": "int",
+     "min": 1, "max": 20, "description": "单个抓取源内部多个 URL/分页的并发抓取数，越大越快但占用更多连接"},
+    {"key": "FETCH_MAX_PROXIES_PER_SOURCE", "label": "单源保留上限", "group": "source", "type": "int",
+     "min": 0, "max": 1000000, "description": "单个源单轮最多保留的代理数，0 表示不限制"},
 
     # ---------------- 代理校验 ----------------
     {"key": "HTTP_URL", "label": "HTTP 校验地址", "group": "validator", "type": "string",
@@ -149,10 +153,66 @@ CONFIG_SCHEMA = [
      "min": 0, "max": 1000000, "description": "存活检测时代理数低于该值时先触发一次抓取"},
     {"key": "PROXY_REGION", "label": "获取代理地区", "group": "validator", "type": "bool",
      "description": "是否查询并记录代理所属地区（会增加校验耗时）"},
+    {"key": "CHECK_USE_EXISTING_TYPES", "label": "仅复检已有类型", "group": "validator", "type": "bool",
+     "description": "开启后已分类代理只复检其已有代理类型，显著加快存活检测；新代理仍会全类型检测"},
     {"key": "USE_PROXY", "label": "抓取时使用代理", "group": "validator", "type": "bool",
      "description": "抓取代理源时是否通过上游代理访问（访问境外源时建议开启）"},
     {"key": "PROXIES", "label": "上游代理", "group": "validator", "type": "json",
      "description": "抓取时使用的代理，JSON 格式，例如 {\"http\": \"http://1.2.3.4:7890\", \"https\": \"http://1.2.3.4:7890\"}"},
+
+    # ---------------- 地区查询 ----------------
+    {"key": "REGION_PROVIDERS", "label": "地区查询服务", "group": "region", "type": "json",
+     "description": "JSON 数组，按顺序降级；type 支持 ip-api/ipinfo/baidu/pconline/custom，可配置 via_proxy/batch/lang/timeout"},
+    {"key": "REGION_TIMEOUT", "label": "地区查询超时(秒)", "group": "region", "type": "int",
+     "min": 2, "max": 60, "description": "单次地区查询请求超时"},
+    {"key": "REGION_CACHE_DAYS", "label": "地区缓存天数", "group": "region", "type": "int",
+     "min": 0, "max": 365, "description": "同 IP 段地区结果缓存天数，0 表示不缓存"},
+    {"key": "REGION_BACKFILL_ENABLED", "label": "地区回填任务", "group": "region", "type": "bool",
+     "description": "是否定时回填代理池中地区未知的代理"},
+    {"key": "REGION_BACKFILL_INTERVAL", "label": "地区回填间隔(分钟)", "group": "region", "type": "int",
+     "min": 1, "max": 1440, "description": "地区回填任务执行间隔"},
+    {"key": "REGION_BACKFILL_BATCH", "label": "地区回填批量", "group": "region", "type": "int",
+     "min": 1, "max": 1000, "description": "每轮回填处理的代理数量"},
+
+    # ---------------- 匿名级别 ----------------
+    {"key": "ANONYMITY_URLS", "label": "匿名检测回显接口", "group": "anonymity", "type": "json",
+     "description": "JSON 数组，按顺序降级；建议使用 httpbin /anything（返回 origin+headers）"},
+    {"key": "ANONYMITY_TIMEOUT", "label": "匿名检测超时(秒)", "group": "anonymity", "type": "int",
+     "min": 1, "max": 60, "description": "匿名检测单次请求超时"},
+    {"key": "ANONYMITY_TOTAL_TIMEOUT", "label": "单代理检测总预算(秒)", "group": "anonymity", "type": "int",
+     "min": 3, "max": 120, "description": "单个代理匿名检测的总时间预算，超时即跳过"},
+    {"key": "ANONYMITY_RECHECK_DAYS", "label": "匿名复检天数", "group": "anonymity", "type": "int",
+     "min": 0, "max": 365, "description": "已知匿名级别多少天后重新检测，0 表示每次检测"},
+    {"key": "ANONYMITY_BACKFILL_ENABLED", "label": "匿名回填任务", "group": "anonymity", "type": "bool",
+     "description": "是否定时回填匿名级别未知/历史字符串数据的代理"},
+    {"key": "ANONYMITY_BACKFILL_INTERVAL", "label": "匿名回填间隔(分钟)", "group": "anonymity", "type": "int",
+     "min": 1, "max": 1440, "description": "匿名级别回填任务执行间隔"},
+    {"key": "ANONYMITY_BACKFILL_BATCH", "label": "匿名回填批量", "group": "anonymity", "type": "int",
+     "min": 1, "max": 500, "description": "每轮回填处理的代理数量"},
+
+    # ---------------- API 门户与公共接口开关 ----------------
+    {"key": "API_PORTAL_ENABLED", "label": "启用 API 门户", "group": "api", "type": "bool",
+     "description": "浏览器访问根路径 / 时展示可视化 API 文档（API 客户端仍返回 JSON）"},
+    {"key": "API_PORTAL_TITLE", "label": "门户标题", "group": "api", "type": "string",
+     "description": "API 门户页面标题"},
+    {"key": "API_PORTAL_DESCRIPTION", "label": "门户说明", "group": "api", "type": "string",
+     "description": "API 门户页面副标题/说明"},
+    {"key": "API_PORTAL_CUSTOM", "label": "门户自定义(JSON)", "group": "api", "type": "json",
+     "description": "JSON 对象，按 path 覆盖接口标题/说明/参数/是否展示，例如 {\"/get\": {\"label\":\"获取代理\",\"description\":\"...\",\"params\":[...]}}"},
+    {"key": "API_GET_ENABLED", "label": "接口 /get", "group": "api", "type": "bool", "description": "随机获取一个代理（JSON）"},
+    {"key": "API_GETTXT_ENABLED", "label": "接口 /gettxt", "group": "api", "type": "bool", "description": "随机获取一个代理（文本）"},
+    {"key": "API_POP_ENABLED", "label": "接口 /pop", "group": "api", "type": "bool", "description": "获取并删除一个代理"},
+    {"key": "API_POPTXT_ENABLED", "label": "接口 /poptxt", "group": "api", "type": "bool", "description": "获取并删除一个代理（文本）"},
+    {"key": "API_ALL_ENABLED", "label": "接口 /all", "group": "api", "type": "bool", "description": "获取全部代理"},
+    {"key": "API_ALLTXT_ENABLED", "label": "接口 /alltxt", "group": "api", "type": "bool", "description": "获取全部代理（文本）"},
+    {"key": "API_COUNT_ENABLED", "label": "接口 /count", "group": "api", "type": "bool", "description": "代理数量与来源统计"},
+    {"key": "API_STATS_ENDPOINT_ENABLED", "label": "接口 /stats", "group": "api", "type": "bool", "description": "代理池统计摘要"},
+    {"key": "API_DELETE_ENABLED", "label": "接口 /delete", "group": "api", "type": "bool", "description": "删除单个代理"},
+    {"key": "API_CLEARDB_ENABLED", "label": "接口 /cleardb", "group": "api", "type": "bool", "description": "清空代理池"},
+    {"key": "API_REFRESH_ENABLED", "label": "接口 /refresh", "group": "api", "type": "bool", "description": "刷新占位接口"},
+    {"key": "API_VERSION_ENABLED", "label": "接口 /version", "group": "api", "type": "bool", "description": "版本与运行时长"},
+    {"key": "API_METRICS_ENABLED", "label": "接口 /metrics", "group": "api", "type": "bool", "description": "Prometheus 指标"},
+    {"key": "API_HEALTH_ENABLED", "label": "接口 /health", "group": "api", "type": "bool", "description": "健康检查"},
 
     # ---------------- 统计 / 日志 / 告警 ----------------
     {"key": "SNAPSHOT_INTERVAL", "label": "快照间隔(分钟)", "group": "system", "type": "int",
@@ -188,6 +248,9 @@ GROUP_LABELS = {
     "server": "服务与安全",
     "source": "抓取源与检测",
     "validator": "代理校验",
+    "region": "地区查询",
+    "anonymity": "匿名级别检测",
+    "api": "API 门户与接口开关",
     "system": "数据、日志与统计",
     "alert": "告警通知",
 }
@@ -401,6 +464,35 @@ class ConfigHandler(withMetaclass(Singleton)):
                 for scheme, proxy_url in value.items():
                     if not isinstance(proxy_url, str) or "://" not in proxy_url:
                         raise ConfigError("代理地址必须形如 http://ip:port", key)
+            if key == "REGION_PROVIDERS":
+                if not isinstance(value, list) or not value:
+                    raise ConfigError("地区查询服务必须是 JSON 数组", key)
+                if len(value) > 10:
+                    raise ConfigError("地区查询服务最多 10 个", key)
+                allowed = {"ip-api", "ipinfo", "baidu", "pconline", "custom"}
+                for item in value:
+                    if not isinstance(item, dict):
+                        raise ConfigError("地区查询服务每一项必须是对象", key)
+                    if item.get("type") not in allowed:
+                        raise ConfigError("地区查询服务 type 必须是 %s 之一" % "/".join(sorted(allowed)), key)
+                    if not isinstance(item.get("name") or "", str):
+                        raise ConfigError("地区查询服务必须包含 name", key)
+            if key == "ANONYMITY_URLS":
+                if not isinstance(value, list) or not value:
+                    raise ConfigError("匿名检测回显接口必须是 JSON 数组", key)
+                if len(value) > 10:
+                    raise ConfigError("匿名检测回显接口最多 10 个", key)
+                for url in value:
+                    if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+                        raise ConfigError("匿名检测回显接口必须是 http(s) 地址", key)
+            if key == "API_PORTAL_CUSTOM":
+                if not isinstance(value, dict):
+                    raise ConfigError("门户自定义必须是 JSON 对象", key)
+                for path, item in value.items():
+                    if not str(path).startswith("/"):
+                        raise ConfigError("门户自定义的 key 必须是接口路径（以 / 开头）", key)
+                    if not isinstance(item, dict):
+                        raise ConfigError("门户自定义的每项必须是对象", key)
             return value
         if value_type == "password":
             value = "" if value is None else str(value)

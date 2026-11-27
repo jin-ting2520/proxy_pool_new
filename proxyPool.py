@@ -18,8 +18,10 @@ import click
 from helper.launcher import (
     showConfig,
     showSources,
+    startAnonymityBackfill,
     startCheck,
     startFetch,
+    startRegionBackfill,
     startScheduler,
     startServer,
     startSourceCheck,
@@ -73,6 +75,28 @@ def source_check(name):
     if result:
         click.echo("检测完成: total=%s ok=%s degraded=%s fail=%s" % (
             result.get("total"), result.get("ok"), result.get("degraded"), result.get("fail")))
+
+
+@cli.command(name="region-backfill")
+@click.option("--limit", default=None, type=int, help="本轮最多处理的代理数量")
+def region_backfill(limit):
+    """ 立即执行一次代理地区回填 """
+    click.echo(BANNER)
+    result = startRegionBackfill(limit)
+    if result:
+        click.echo("地区回填: checked=%s resolved=%s failed=%s" % (
+            result.get("checked"), result.get("resolved"), result.get("failed")))
+
+
+@cli.command(name="anonymity-backfill")
+@click.option("--limit", default=None, type=int, help="本轮最多处理的代理数量")
+def anonymity_backfill(limit):
+    """ 立即执行一次匿名级别回填 """
+    click.echo(BANNER)
+    result = startAnonymityBackfill(limit)
+    if result:
+        click.echo("匿名回填: checked=%s resolved=%s failed=%s" % (
+            result.get("checked"), result.get("resolved"), result.get("failed")))
 
 
 @cli.command(name="config")

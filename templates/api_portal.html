@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ version }} · ProxyPool API</title>
+  <style>
+    :root {
+      --bg: #0b1220; --panel: #111a2e; --panel2: #16213a; --border: #24304d;
+      --text: #e6edf7; --muted: #8b9bb4; --primary: #38bdf8; --green: #34d399;
+      --amber: #fbbf24; --red: #fb7185; --purple: #a78bfa; --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: radial-gradient(1200px 600px at 20% -10%, #14213d 0%, var(--bg) 55%);
+      color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Microsoft YaHei", sans-serif; line-height: 1.6; }
+    a { color: var(--primary); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 20px 60px; }
+    header.hero { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start;
+      justify-content: space-between; margin-bottom: 22px; }
+    .brand h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: .5px; }
+    .brand h1 span { color: var(--primary); }
+    .brand p { margin: 0; color: var(--muted); max-width: 720px; }
+    .hero-links { display: flex; gap: 10px; flex-wrap: wrap; }
+    .chip { border: 1px solid var(--border); background: var(--panel); color: var(--text);
+      padding: 7px 13px; border-radius: 999px; font-size: 13px; }
+    .chip:hover { border-color: var(--primary); text-decoration: none; }
+    .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px; margin: 18px 0 26px; }
+    .stat { background: linear-gradient(180deg, var(--panel2), var(--panel)); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 14px 16px; }
+    .stat .label { color: var(--muted); font-size: 12px; letter-spacing: .4px; }
+    .stat .value { font-size: 22px; font-weight: 700; margin-top: 4px; }
+    .stat .value small { font-size: 12px; color: var(--muted); font-weight: 400; }
+    .ok { color: var(--green); } .warn { color: var(--amber); } .bad { color: var(--red); }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 14px; }
+    .toolbar h2 { margin: 0; font-size: 18px; }
+    .toolbar .spacer { flex: 1; }
+    .input, .btn { border-radius: 10px; border: 1px solid var(--border); background: var(--panel);
+      color: var(--text); padding: 9px 12px; font-size: 13px; }
+    .input::placeholder { color: #6b7a93; }
+    .btn { cursor: pointer; transition: .15s; }
+    .btn:hover { border-color: var(--primary); }
+    .btn-primary { background: linear-gradient(180deg, #0ea5e9, #0284c7); border-color: #0284c7; font-weight: 600; }
+    .btn-ghost { background: transparent; }
+    .group { margin: 26px 0 10px; font-size: 15px; color: var(--muted); letter-spacing: 1px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 16px 16px 14px; display: flex; flex-direction: column; gap: 10px; }
+    .card.off { opacity: .55; }
+    .card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .method { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px;
+      background: #0b3a58; color: #7dd3fc; letter-spacing: .5px; }
+    .path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 14px; }
+    .badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+    .badge.off { color: var(--red); border-color: #5c2333; background: #2a1018; }
+    .card h3 { margin: 0; font-size: 15px; }
+    .card .desc { color: var(--muted); font-size: 13px; margin: 0; }
+    table.params { width: 100%; border-collapse: collapse; font-size: 12px; }
+    table.params th, table.params td { text-align: left; padding: 4px 6px; border-bottom: 1px dashed #24304d; }
+    table.params th { color: var(--muted); font-weight: 500; }
+    .try { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+    .try-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .try-row .input { flex: 1; min-width: 120px; }
+    .response { margin: 0; background: #0a1120; border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px; max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+      color: #cbd5e1; display: none; }
+    .response.show { display: block; }
+    .response.err { color: #fda4af; }
+    .caret { background: transparent; border: 0; color: var(--muted); cursor: pointer; font-size: 12px; }
+    .legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 8px; }
+    .legend .box { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+    .legend h3 { margin: 0 0 8px; font-size: 14px; }
+    .legend table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .legend td { padding: 3px 4px; border-bottom: 1px dashed #24304d; vertical-align: top; }
+    .legend td:first-child { color: var(--primary); font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }
+    pre.code { background: #0a1120; border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+      overflow: auto; font-size: 12.5px; color: #cbd5e1; }
+    footer { margin-top: 36px; color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap;
+      gap: 10px; justify-content: space-between; }
+    .toast { position: fixed; right: 18px; bottom: 18px; background: #15315c; border: 1px solid #2d5a96;
+      color: #dbeafe; padding: 10px 14px; border-radius: 10px; opacity: 0; transform: translateY(8px);
+      transition: .2s; pointer-events: none; font-size: 13px; }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    @media (max-width: 640px) { .wrap { padding: 18px 14px 42px; } .brand h1 { font-size: 21px; } }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <div class="brand">
+      <h1 id="portal-title">ProxyPool <span>API</span></h1>
+      <p id="portal-desc">免费代理 IP 池 · 随机获取 / 全量列表 / 出池删除 / 统计监控</p>
+    </div>
+    <div class="hero-links">
+      <a class="chip" id="link-admin" href="/admin">🛠 管理后台</a>
+      <a class="chip" href="/health" target="_blank">💚 健康检查</a>
+      <a class="chip" href="/metrics" target="_blank">📈 Prometheus</a>
+      <a class="chip" id="link-json" href="/api/portal" target="_blank">{ } 元数据</a>
+    </div>
+  </header>
+
+  <section class="status-grid" id="status-grid"></section>
+
+  <div class="toolbar">
+    <h2>API 接口</h2>
+    <span class="badge" id="endpoint-count">--</span>
+    <span class="spacer"></span>
+    <input class="input" id="api-filter" placeholder="搜索接口 / 路径 / 说明" style="min-width:220px">
+    <button class="btn btn-ghost" id="btn-refresh">刷新状态</button>
+  </div>
+  <div id="groups"></div>
+
+  <h2 class="group">协议与匿名级别说明</h2>
+  <div class="legend">
+    <div class="box">
+      <h3>代理类型（proxy_type）</h3>
+      <table>
+        <tr><td>http</td><td>HTTP 代理 → HTTP 网站</td></tr>
+        <tr><td>httptohttps</td><td>HTTP 代理 → HTTPS 网站（CONNECT）</td></tr>
+        <tr><td>https</td><td>HTTPS/TLS 代理 → HTTPS 网站</td></tr>
+        <tr><td>socks4</td><td>SOCKS4 代理 → HTTP / HTTPS</td></tr>
+        <tr><td>socks4tohttps</td><td>SOCKS4 代理 → HTTPS 网站</td></tr>
+        <tr><td>socks5</td><td>SOCKS5 代理 → HTTP / HTTPS</td></tr>
+        <tr><td>socks5tohttps</td><td>SOCKS5 代理 → HTTPS 网站</td></tr>
+      </table>
+    </div>
+    <div class="box">
+      <h3>匿名级别（anonymous）</h3>
+      <table>
+        <tr><td>0</td><td>透明代理：会泄露客户端真实 IP</td></tr>
+        <tr><td>1</td><td>匿名代理：隐藏真实 IP，但带代理标识头</td></tr>
+        <tr><td>2</td><td>高匿代理：隐藏真实 IP 且无代理标识</td></tr>
+        <tr><td>-1</td><td>未知：尚未完成检测（后台回填任务会逐步补齐）</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <h2 class="group">快速开始</h2>
+  <pre class="code" id="quickstart"></pre>
+
+  <footer>
+    <span id="portal-foot">ProxyPool</span>
+    <span id="portal-generated">--</span>
+  </footer>
+</div>
+<div class="toast" id="toast"></div>
+
+<script id="portal-data" type="application/json">{{ portal_json | safe }}</script>
+<script>
+(function () {
+  'use strict';
+  var portal = {};
+  try { portal = JSON.parse(document.getElementById('portal-data').textContent || '{}'); }
+  catch (err) { console.error('portal data parse failed', err); }
+
+  var el = function (id) { return document.getElementById(id); };
+  var esc = function (text) {
+    return String(text == null ? '' : text).replace(/[&<>"']/g, function (ch) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
+    });
+  };
+  var toastTimer = null;
+  function toast(message) {
+    var node = el('toast');
+    node.textContent = message;
+    node.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { node.classList.remove('show'); }, 2200);
+  }
+
+  function renderHeader() {
+    if (portal.title) {
+      el('portal-title').innerHTML = esc(portal.title).replace(/API/, '<span>API</span>');
+      document.title = portal.title + ' · v' + (portal.version || '');
+    }
+    if (portal.description) el('portal-desc').textContent = portal.description;
+    if (portal.links && portal.links.admin) el('link-admin').href = portal.links.admin;
+    el('portal-generated').textContent = '元数据生成时间: ' + (portal.generated_at || '--');
+    el('portal-foot').textContent = 'ProxyPool v' + (portal.version || '') + ' · 由服务器实时生成，可通过管理后台「API 门户」配置';
+    el('quickstart').textContent = [
+      'import requests',
+      '',
+      'proxy = requests.get("' + location.origin + '/get/?type=http").json()',
+      'proxies = {"http": "http://" + proxy["proxy"], "https": "http://" + proxy["proxy"]}',
+      'print(requests.get("http://httpbin.org/ip", proxies=proxies, timeout=5).text)',
+      '',
+      '# 文本形式（可直接下载）: ' + location.origin + '/alltxt/?type=http'
+    ].join('\n');
+  }
+
+  function statusCard(label, value, extra, cls) {
+    return '<div class="stat"><div class="label">' + esc(label) + '</div>' +
+      '<div class="value ' + (cls || '') + '">' + value + (extra ? ' <small>' + extra + '</small>' : '') + '</div></div>';
+  }
+
+  function renderStatus() {
+    var status = portal.status || {};
+    var types = status.types || {};
+    var typeText = Object.keys(types).length ? Object.keys(types).map(function (key) {
+      return esc(key) + ':' + types[key];
+    }).join(' ') : '暂无数据';
+    var html = '';
+    html += statusCard('代理池总量', status.pool_size != null ? status.pool_size : '--');
+    html += statusCard('累计抓取', status.fetched_total != null ? status.fetched_total : '--');
+    html += statusCard('源健康', (status.sources_ok || 0) + ' / ' + (status.sources_total || 0),
+      '可用/总数', (status.sources_ok || 0) > 0 ? 'ok' : 'bad');
+    html += statusCard('调度器', status.scheduler_online ? '在线' : '离线', '', status.scheduler_online ? 'ok' : 'bad');
+    html += statusCard('Redis', status.redis_ok ? '正常' : '异常', '', status.redis_ok ? 'ok' : 'bad');
+    html += statusCard('类型分布', '<span style="font-size:12px;font-weight:400">' + typeText + '</span>');
+    el('status-grid').innerHTML = html;
+  }
+
+  function endpointId(endpoint) {
+    return 'ep-' + String(endpoint.path).replace(/[^a-zA-Z0-9]+/g, '-');
+  }
+
+  function buildTryForm(endpoint) {
+    var params = endpoint.params || [];
+    if (!params.length) return '';
+    var rows = params.map(function (param, index) {
+      return '<input class="input try-param" data-name="' + esc(param.name) + '" ' +
+        'placeholder="' + esc(param.name) + (param.example ? '，如 ' + esc(param.example) : '') + '" ' +
+        'value="' + esc(param.example || '') + '">';
+    }).join('');
+    return '<div class="try">' + '<div class="try-row">' + rows +
+      '<button class="btn btn-primary btn-try" data-path="' + esc(endpoint.path) + '">试一下</button>' +
+      '</div><pre class="response"></pre></div>';
+  }
+
+  function renderEndpoint(endpoint) {
+    var disabled = endpoint.enabled === false;
+    var rows = (endpoint.params || []).map(function (param) {
+      return '<tr><td><code>' + esc(param.name) + '</code></td><td>' + esc(param.description || '') +
+        (param.example ? ' <span style="color:var(--muted)">例: ' + esc(param.example) + '</span>' : '') + '</td></tr>';
+    }).join('');
+    return '<div class="card ' + (disabled ? 'off' : '') + '" id="' + endpointId(endpoint) + '">' +
+      '<div class="card-head"><span class="method">' + esc(endpoint.method || 'GET') + '</span>' +
+      '<span class="path">' + esc(endpoint.path) + '</span>' +
+      (disabled ? '<span class="badge off">已关闭</span>' : '<span class="badge">已启用</span>') +
+      '</div>' +
+      '<h3>' + esc(endpoint.label || endpoint.path) + '</h3>' +
+      '<p class="desc">' + esc(endpoint.description || '') + '</p>' +
+      (rows ? '<table class="params"><tr><th>参数</th><th>说明</th></tr>' + rows + '</table>' : '') +
+      (disabled ? '' : buildTryForm(endpoint)) +
+      '<button class="caret" data-copy="' + esc(endpoint.sample || endpoint.path) + '">复制示例地址</button>' +
+      '</div>';
+  }
+
+  function renderGroups() {
+    var groups = portal.endpoint_groups || [];
+    var endpoints = portal.endpoints || [];
+    var byKey = {};
+    endpoints.forEach(function (endpoint) { byKey[endpoint.key] = endpoint; });
+    var used = {};
+    var html = '';
+    groups.forEach(function (group) {
+      var cards = (group.keys || []).map(function (key) { used[key] = true; return byKey[key]; })
+        .filter(Boolean).map(renderEndpoint).join('');
+      if (cards) html += '<h2 class="group">' + esc(group.title) + '</h2><div class="cards">' + cards + '</div>';
+    });
+    var rest = endpoints.filter(function (endpoint) { return !used[endpoint.key]; });
+    if (rest.length) {
+      html += '<h2 class="group">其他接口</h2><div class="cards">' +
+        rest.map(renderEndpoint).join('') + '</div>';
+    }
+    el('groups').innerHTML = html;
+    el('endpoint-count').textContent = endpoints.length + ' 个接口 · ' +
+      endpoints.filter(function (item) { return item.enabled !== false; }).length + ' 个启用';
+  }
+
+  function doTry(button) {
+    var card = button.closest('.card');
+    var responseBox = card.querySelector('.response');
+    var path = button.getAttribute('data-path');
+    var query = [];
+    card.querySelectorAll('.try-param').forEach(function (input) {
+      var value = (input.value || '').trim();
+      if (value) query.push(encodeURIComponent(input.getAttribute('data-name')) + '=' + encodeURIComponent(value));
+    });
+    var url = path.replace(/\/$/, '') + (query.length ? ('?' + query.join('&')) : '');
+    button.disabled = true;
+    button.textContent = '请求中...';
+    responseBox.classList.add('show');
+    responseBox.classList.remove('err');
+    responseBox.textContent = 'GET ' + url + '\n\n请求中...';
+    fetch(url, { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+      .then(function (response) {
+        return response.text().then(function (text) {
+          return { status: response.status, text: text };
+        });
+      })
+      .then(function (result) {
+        var pretty = result.text;
+        try { pretty = JSON.stringify(JSON.parse(result.text), null, 2); } catch (err) {}
+        responseBox.textContent = 'HTTP ' + result.status + '\n\n' + pretty;
+        if (result.status >= 400) responseBox.classList.add('err');
+      })
+      .catch(function (err) {
+        responseBox.classList.add('err');
+        responseBox.textContent = '请求失败: ' + err;
+      })
+      .finally(function () {
+        button.disabled = false;
+        button.textContent = '试一下';
+      });
+  }
+
+  function bindEvents() {
+    document.addEventListener('click', function (event) {
+      var tryButton = event.target.closest('.btn-try');
+      if (tryButton) { doTry(tryButton); return; }
+      var copyButton = event.target.closest('[data-copy]');
+      if (copyButton) {
+        var url = location.origin + copyButton.getAttribute('data-copy');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(function () { toast('已复制: ' + url); });
+        } else {
+          toast(url);
+        }
+      }
+    });
+    el('api-filter').addEventListener('input', function () {
+      var keyword = this.value.trim().toLowerCase();
+      document.querySelectorAll('#groups .card').forEach(function (card) {
+        card.style.display = !keyword || card.textContent.toLowerCase().indexOf(keyword) >= 0 ? '' : 'none';
+      });
+    });
+    el('btn-refresh').addEventListener('click', function () { refresh(); });
+  }
+
+  function refresh() {
+    fetch('/api/portal', { cache: 'no-store' })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        portal = data || portal;
+        renderStatus();
+        renderGroups();
+      })
+      .catch(function (err) { console.warn('刷新状态失败', err); });
+  }
+
+  renderHeader();
+  renderStatus();
+  renderGroups();
+  bindEvents();
+  setInterval(refresh, 30000);
+})();
+</script>
+</body>
+</html>

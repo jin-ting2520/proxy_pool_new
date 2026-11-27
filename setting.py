@@ -34,7 +34,7 @@ BANNER = r"""
 ****************************************************************
 """
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 
 # ############### server config ###############
 HOST = "0.0.0.0"
@@ -112,6 +112,15 @@ FETCH_INTERVAL = 480
 # 单个抓取源的最大抓取时长（秒），超时后放弃该源本次抓取
 FETCH_SOURCE_TIMEOUT = 180
 
+# 单个抓取源内部多个 URL 的并发抓取数（1-20）
+FETCH_SOURCE_CONCURRENCY = 5
+
+# 单个抓取源单轮最多保留的代理数（0=不限制；默认 2000，避免超大列表把池子灌满垃圾代理）
+FETCH_MAX_PROXIES_PER_SOURCE = 2000
+
+# 是否对已分类代理只复检其已有类型（加快检测），关闭则每次全类型检测
+CHECK_USE_EXISTING_TYPES = True
+
 # 代理存活检测时间间隔（分钟）
 CHECK_INTERVAL = 120
 
@@ -147,6 +156,60 @@ SOURCE_AUTO_DISABLE_THRESHOLD = 0
 # 是否启用代理地域属性
 PROXY_REGION = True
 
+# 地区查询服务列表（按顺序降级；type: ip-api / ipinfo / baidu / pconline / custom）
+# ip-api 支持 batch（POST 批量，最多 100 条/IP），经上游代理访问时最稳定
+REGION_PROVIDERS = [
+    # 百度开放数据：服务器直连可用、全中文、0.1s 级（单条）
+    {"name": "baidu", "type": "baidu", "enabled": True, "timeout": 6, "via_proxy": False},
+    # pconline：直连可用但有限流，需串行 + 间隔
+    {"name": "pconline", "type": "pconline", "enabled": True, "timeout": 6, "via_proxy": False},
+    # ip-api：直连不可用，经上游代理批量（100 条/请求，0.6s），作为批量回填主力
+    {"name": "ip-api", "type": "ip-api", "enabled": True, "lang": "zh-CN", "batch": True,
+     "timeout": 8, "via_proxy": True},
+]
+
+# 地区查询单次请求超时（秒）
+REGION_TIMEOUT = 8
+
+# 地区结果缓存天数（按 IP 段缓存，0=不缓存）
+REGION_CACHE_DAYS = 30
+
+# 是否开启地区回填任务（修复历史数据/新入池代理的地区）
+REGION_BACKFILL_ENABLED = True
+
+# 地区回填任务间隔（分钟）
+REGION_BACKFILL_INTERVAL = 5
+
+# 每轮地区回填处理的代理数量
+REGION_BACKFILL_BATCH = 500
+
+# ############# 匿名级别检测 #################
+# 匿名检测回显接口（按顺序降级；需返回 JSON，支持 httpbin /anything 或 /ip 格式）
+ANONYMITY_URLS = [
+    "http://httpbin.org/anything",
+    "http://httpbin.org/ip",
+    "http://ifconfig.me/ip",
+    "http://api.ipify.org?format=json",
+]
+
+# 匿名检测单次请求超时（秒）
+ANONYMITY_TIMEOUT = 6
+
+# 单个代理匿名检测总时间预算（秒），超时即跳过，避免回填任务被慢代理拖死
+ANONYMITY_TOTAL_TIMEOUT = 12
+
+# 已知匿名级别多少天后重新检测（0=每次检测）
+ANONYMITY_RECHECK_DAYS = 7
+
+# 是否开启匿名级别回填任务（修复历史"未知/非HTTP代理"数据）
+ANONYMITY_BACKFILL_ENABLED = True
+
+# 匿名级别回填任务间隔（分钟）
+ANONYMITY_BACKFILL_INTERVAL = 10
+
+# 每轮匿名级别回填处理的代理数量
+ANONYMITY_BACKFILL_BATCH = 60
+
 # ############# 统计与图表 #################
 # 统计数据保留天数（趋势图/历史记录）
 STATS_RETENTION_DAYS = 7
@@ -156,6 +219,33 @@ SNAPSHOT_INTERVAL = 5
 
 # 是否记录公共 API 请求统计
 API_STATS_ENABLED = True
+
+# ############# API 门户（根路径可视化文档） #################
+# 是否启用根路径 API 门户（浏览器访问 http://host:5010/ 时显示可视化文档）
+API_PORTAL_ENABLED = True
+# API 门户标题 / 说明
+API_PORTAL_TITLE = "ProxyPool 代理池 API"
+API_PORTAL_DESCRIPTION = "免费代理 IP 池：随机获取、全量列表、出池删除、统计与监控。"
+# API 门户自定义（JSON 对象，key 为接口路径）：可覆盖接口标题/说明/参数/是否展示，例如
+# {"/get": {"label": "获取代理", "description": "随机返回一个可用代理", "params": [...], "enabled": true}}
+API_PORTAL_CUSTOM = {}
+
+# ############# 公共 API 开关 #################
+# 可按需关闭某些公共接口（关闭后返回 403 {"code": "api_disabled"}）
+API_GET_ENABLED = True
+API_GETTXT_ENABLED = True
+API_POP_ENABLED = True
+API_POPTXT_ENABLED = True
+API_ALL_ENABLED = True
+API_ALLTXT_ENABLED = True
+API_COUNT_ENABLED = True
+API_STATS_ENDPOINT_ENABLED = True
+API_DELETE_ENABLED = True
+API_CLEARDB_ENABLED = True
+API_REFRESH_ENABLED = True
+API_VERSION_ENABLED = True
+API_METRICS_ENABLED = True
+API_HEALTH_ENABLED = True
 
 # ############# 告警 #################
 # 是否启用 Webhook 告警（池子过小 / 抓取源连续失败）

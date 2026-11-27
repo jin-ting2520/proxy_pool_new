@@ -69,7 +69,7 @@ PROXY_TYPE_OPTIONS = [
     "http", "httptohttps", "https", "socks4", "socks4tohttps", "socks5", "socks5tohttps",
 ]
 
-ANONYMOUS_LABELS = {"0": "透明", "1": "匿名", "2": "高匿", "-1": "未知/非HTTP", "非HTTP代理": "非HTTP代理"}
+ANONYMOUS_LABELS = {"0": "透明", "1": "匿名", "2": "高匿", "-1": "未知", "非HTTP代理": "未知"}
 
 # 代理列表/概览的进程内缓存（多个 worker 各自缓存，5 秒兜底）
 _PROXY_CACHE_TTL = 5.0
@@ -641,7 +641,8 @@ def api_sources():
     data = {
         "total": len(sources),
         "enabled": sum(1 for item in sources if item.get("enabled")),
-        "custom": sum(1 for item in sources if item.get("type") == "custom"),
+        "builtin": sum(1 for item in sources if item.get("builtin")),
+        "custom": sum(1 for item in sources if not item.get("builtin")),
         "categories": ["国内", "国外", "开源列表", "其他"],
         "sources": sources,
     }
@@ -666,6 +667,13 @@ def api_source_update(name):
 def api_source_delete(name):
     SourceHandler().delete_source(name)
     return ok(message="已删除")
+
+
+@admin_bp.route("/api/sources/<name>/reset", methods=["POST"])
+def api_source_reset(name):
+    """把内置抓取源恢复为默认种子配置（v3.1 内置源可配置化后提供）。"""
+    record = SourceHandler().reset_source(name, updated_by=session.get("user") or "admin")
+    return ok({"source": record}, message="已恢复默认配置")
 
 
 @admin_bp.route("/api/sources/<name>/toggle", methods=["POST"])
@@ -902,12 +910,21 @@ async def _validate_proxy(DoValidator, Proxy, proxy):
     from helper.check import _close_shared_sessions
     try:
         instance = await DoValidator.validator(Proxy(proxy), "raw")
+        region = instance.region or ""
+        if instance.last_status and not region:
+            try:
+                from helper.region import resolve_single
+                region = await asyncio.to_thread(resolve_single, proxy.split(":")[0])
+                if region:
+                    instance.region = region
+            except Exception:
+                region = ""
         return {
             "proxy": instance.proxy,
             "valid": bool(instance.last_status),
             "proxy_type": instance.proxy_type if isinstance(instance.proxy_type, list) else [],
-            "anonymous": instance.anonymous,
-            "region": instance.region,
+            "anonymous": instance.anonymous if instance.anonymous in (0, 1, 2) else -1,
+            "region": region,
             "latency_ms": None,
             "error": "",
         }
@@ -925,7 +942,14 @@ async def _validate_proxy(DoValidator, Proxy, proxy):
 @admin_bp.route("/api/actions/<command>", methods=["POST"])
 def api_action(command):
     command = (command or "").lower()
-    if command not in ("fetch", "check", "source-check"):
+    action_commands = {
+        "fetch": "fetch",
+        "check": "check",
+        "source-check": "source_check",
+        "region-backfill": "region_backfill",
+        "anonymity-backfill": "anonymity_backfill",
+    }
+    if command not in action_commands:
         return fail("未知操作: %s" % command, code="invalid_command", status=400)
     if command == "source-check":
         try:
@@ -935,14 +959,16 @@ def api_action(command):
                         data={"task_id": exc.task_id})
         return ok({"task_id": task.get("task_id"), "command": command, "state": "running"},
                   message="已开始检测 %s 个抓取源" % task.get("total", 0))
-    control_command = "fetch" if command == "fetch" else "check"
+    control_command = action_commands[command]
     try:
         task = Control().enqueue(control_command, requested_by=session.get("user") or "admin")
     except SchedulerOffline:
         return fail("调度器未运行，命令无法执行", code="scheduler_offline", status=503)
+    command_labels = {"fetch": "抓取", "check": "检测", "source_check": "源检测",
+                      "region_backfill": "地区回填", "anonymity_backfill": "匿名回填"}
     message = "命令已下发，等待调度器执行"
     if task.get("dedup"):
-        message = "已有相同的%s任务在执行中，已直接复用该任务" % ("抓取" if command == "fetch" else "检测")
+        message = "已有相同的%s任务在执行中，已直接复用该任务" % command_labels.get(control_command, "任务")
     return ok({"task_id": task["task_id"], "command": command, "state": task["state"],
                "dedup": bool(task.get("dedup"))}, message=message)
 

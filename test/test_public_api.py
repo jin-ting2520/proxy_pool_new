@@ -20,12 +20,15 @@ support.configure_env()
 
 import api.proxyApi as proxy_api  # noqa: E402
 from api.proxyApi import app  # noqa: E402
+from fetcher.sourceMeta import BUILTIN_SOURCES  # noqa: E402
 from handler.configHandler import ConfigHandler  # noqa: E402
 from handler.proxyHandler import ProxyHandler  # noqa: E402
 from helper.stats import Stats  # noqa: E402
 
 app.config["TESTING"] = True
 
+APP_VERSION = support.current_version()
+BUILTIN_COUNT = len(BUILTIN_SOURCES)
 NO_PROXY_BODY = {"code": 0, "src": "no proxy"}
 
 
@@ -52,9 +55,12 @@ class IndexAndEmptyPoolTest(PublicApiTestBase):
         response = self.get("/")
         self.assertEqual(response.status_code, 200)
         data = response.get_json()
-        self.assertIn("url", data)
+        for field in ("url", "portal", "version"):
+            self.assertIn(field, data)
         self.assertIsInstance(data["url"], list)
         self.assertTrue(any(entry.get("url") == "/get" for entry in data["url"]))
+        self.assertEqual(data["portal"], "/api/portal")
+        self.assertEqual(data["version"], APP_VERSION)
 
     def test_slashless_paths_redirect_to_slash(self):
         for path in ("/get", "/gettxt", "/pop", "/all", "/alltxt", "/count",
@@ -87,7 +93,8 @@ class IndexAndEmptyPoolTest(PublicApiTestBase):
                       "updated_at", "source_health"):
             self.assertIn(field, data)
         self.assertEqual(data["total"], 0)
-        self.assertEqual(data["source_health"]["total"], 17)
+        self.assertEqual(data["source_health"]["total"], BUILTIN_COUNT)
+        self.assertEqual(data["source_health"]["builtin"], BUILTIN_COUNT)
 
 
 class ProxyQueryTest(PublicApiTestBase):
@@ -209,7 +216,7 @@ class ProxyQueryTest(PublicApiTestBase):
 class HealthAndMetricsTest(PublicApiTestBase):
     def test_version(self):
         data = self.get("/version/").get_json()
-        self.assertEqual(data["version"], "3.0.0")
+        self.assertEqual(data["version"], APP_VERSION)
         self.assertIn("started_at", data)
         self.assertIsInstance(data["uptime_seconds"], int)
 
@@ -223,7 +230,7 @@ class HealthAndMetricsTest(PublicApiTestBase):
         self.assertTrue(data["redis"])
         self.assertFalse(data["scheduler"])
         self.assertEqual(data["status"], "degraded")
-        self.assertEqual(data["version"], "3.0.0")
+        self.assertEqual(data["version"], APP_VERSION)
         self.assertEqual(self.get("/health/").status_code, 200)
 
     def test_health_ok_when_pool_and_scheduler_ready(self):
@@ -251,7 +258,10 @@ class HealthAndMetricsTest(PublicApiTestBase):
         proxy_api._count_cache.update({"ts": 0.0, "data": None})
         response = self.get("/metrics")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("version=0.0.4", response.headers.get("Content-Type", ""))
+        content_type = response.headers.get("Content-Type", "")
+        self.assertIn("version=0.0.4", content_type)
+        # v3.1 修复：charset 参数只出现一次
+        self.assertEqual(content_type.count("charset="), 1, content_type)
         text = response.get_data(as_text=True)
         self.assertIn("# HELP proxy_pool_size", text)
         self.assertIn("# TYPE proxy_pool_size gauge", text)

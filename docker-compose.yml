@@ -1,4 +1,4 @@
-# ProxyPool v3.0 生产部署（Docker Compose）
+# ProxyPool v3.1 生产部署（Docker Compose）
 # 使用前：cp .env.example .env 并修改密码等配置
 services:
   redis:

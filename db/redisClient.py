@@ -141,10 +141,15 @@ class RedisClient(object):
 
     @staticmethod
     def __filter(items, proxy_type, region, anonymous):
-        """按代理类型/地区/匿名级别过滤（与原实现语义一致）。"""
+        """按代理类型/地区/匿名级别过滤；proxy_type 支持字符串或列表（多选）。"""
         parsed = items
         if proxy_type:
-            parsed = [p for p in parsed if proxy_type in p.get("proxy_type", [])]
+            if isinstance(proxy_type, (list, tuple, set)):
+                wanted = [str(item) for item in proxy_type if item]
+                parsed = [p for p in parsed
+                          if any(t in (p.get("proxy_type") or []) for t in wanted)]
+            else:
+                parsed = [p for p in parsed if proxy_type in (p.get("proxy_type") or [])]
         if region:
             parsed = [p for p in parsed if region in p.get("region", "")]
         if anonymous != -1:

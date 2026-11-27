@@ -55,9 +55,13 @@ class SsdbClient(object):
         items = self.__conn.hgetall(self.name).values()
         # 2. 解析成 Python 字典列表
         parsed = [json.loads(item) for item in items]
-        # 3. 根据 proxy_type 过滤
+        # 3. 根据 proxy_type 过滤（支持字符串或列表多选）
         if proxy_type:
-            parsed = [p for p in parsed if proxy_type in p.get("proxy_type", [])]
+            if isinstance(proxy_type, (list, tuple, set)):
+                wanted = [str(item) for item in proxy_type if item]
+                parsed = [p for p in parsed if any(t in p.get("proxy_type", []) for t in wanted)]
+            else:
+                parsed = [p for p in parsed if proxy_type in p.get("proxy_type", [])]
         # 4. 根据 region 过滤
         if region:
             parsed = [p for p in parsed if region in p.get("region", "")]
@@ -138,9 +142,13 @@ class SsdbClient(object):
         item_dict = self.__conn.hgetall(self.name)
         # 2. 解析成 Python 字典列表
         parsed = [json.loads(item) for item in item_dict.values()]
-        # 3. 根据 proxy_type 过滤
+        # 3. 根据 proxy_type 过滤（支持字符串或列表多选）
         if proxy_type:
-            parsed = [p for p in parsed if proxy_type in p.get("proxy_type", [])]
+            if isinstance(proxy_type, (list, tuple, set)):
+                wanted = [str(item) for item in proxy_type if item]
+                parsed = [p for p in parsed if any(t in p.get("proxy_type", []) for t in wanted)]
+            else:
+                parsed = [p for p in parsed if proxy_type in p.get("proxy_type", [])]
         # 4. 根据 region 过滤
         if region:
             parsed = [p for p in parsed if region in p.get("region", "")]

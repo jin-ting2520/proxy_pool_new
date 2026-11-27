@@ -1,6 +1,6 @@
 /*!
  * admin.js — ProxyPool 管理后台单页应用（纯原生 ES2018+，零外部依赖）
- * 页面：登录 / 概览 / 抓取源 / 实时配置 / 代理浏览 / 运行日志
+ * 页面：登录 / 概览 / 抓取源 / 实时配置 / 代理浏览 / 运行日志（含 API 门户外链）
  * 接口契约：docs/ADMIN_API.md（路径 / 方法 / 请求体 / 查询参数 / 响应字段严格一致）
  */
 (function () {
@@ -11,7 +11,29 @@
   var CHART_RANGES = ['1h', '6h', '24h', '7d', '30d'];
   var LOG_TYPES = ['scheduler', 'checker', 'fetcher', 'api', 'launcher'];
   var SOURCE_CATEGORIES = ['国内', '国外', '开源列表', '其他'];
-  var ANON_LABELS = { '2': '高匿', '1': '匿名', '0': '透明', '-1': '未知/非HTTP' };
+  /* v3.1：解析方式与后端 fetcher/sourceMeta.py PARSER_TYPES 保持一致 */
+  var SOURCE_PARSERS = [
+    { value: 'regex', label: '正则 regex', hint: '从响应文本用正则提取 ip:port；有捕获组时取前两组拼成 ip:port。' },
+    { value: 'json', label: 'JSON 路径 json', hint: '把响应整体当作 JSON，按 json_path 定位列表，再用 ip/port 字段拼出代理。' },
+    { value: 'json_embed', label: 'JSON 内嵌 json_embed', hint: '先用 regex 从页面中取出 JSON 文本，再按 JSON 字段解析。' },
+    { value: 'xpath', label: 'XPath xpath', hint: '用 xpath_rows 选行，再用 xpath_ip / xpath_port 取行内文本。' },
+    { value: 'xpath_js', label: 'XPath + JS xpath_js', hint: '同 XPath，但对取到的文本执行行内 JS 还原 IP（如 proxynova）。' },
+    { value: 'base64_regex', label: 'Base64 正则 base64_regex', hint: '先用 regex 取出 base64 串并解码，再从解码后的文本提取 ip:port。' },
+    { value: 'text', label: '纯文本 text', hint: '逐行扫描响应文本，按 regex（留空时用默认规则）提取 ip:port。' }
+  ];
+  var SOURCE_PARSER_FIELDS = {
+    regex: ['regex'],
+    json: ['json_path', 'json_ip_field', 'json_port_field', 'json_proxy_field'],
+    json_embed: ['regex', 'json_path', 'json_ip_field', 'json_port_field', 'json_proxy_field'],
+    xpath: ['xpath_rows', 'xpath_ip', 'xpath_port'],
+    xpath_js: ['xpath_rows', 'xpath_ip', 'xpath_port'],
+    base64_regex: ['regex'],
+    text: []
+  };
+  var ANON_LABELS = {
+    '2': '高匿', '1': '匿名', '0': '透明', '-1': '未知',
+    '非HTTP代理': '未知', '未知/非HTTP': '未知'
+  };
   var SOURCE_STATUS = {
     ok: { text: '正常', cls: 'ok' },
     degraded: { text: '降级', cls: 'warn' },
@@ -23,7 +45,16 @@
     fetch: '立即抓取',
     check: '立即检测',
     'source-check': '抓取源检测',
-    'source-check-page': '抓取源批量检测'
+    'source-check-page': '抓取源批量检测',
+    'region-backfill': '地区回填',
+    'anonymity-backfill': '匿名回填'
+  };
+  /* 可下发到调度器的手动任务（source-check 由专用接口处理） */
+  var ACTION_PATHS = {
+    fetch: '/actions/fetch',
+    check: '/actions/check',
+    'region-backfill': '/actions/region-backfill',
+    'anonymity-backfill': '/actions/anonymity-backfill'
   };
   var TOAST_ICONS = { success: '✓', error: '✕', warning: '!', info: 'i' };
 
@@ -199,6 +230,14 @@
 
   function sourceStatusMeta(status) {
     return SOURCE_STATUS[status] || SOURCE_STATUS.unknown;
+  }
+
+  function sourceParserMeta(parser) {
+    var key = String(parser || '');
+    for (var i = 0; i < SOURCE_PARSERS.length; i += 1) {
+      if (SOURCE_PARSERS[i].value === key) return SOURCE_PARSERS[i];
+    }
+    return null;
   }
 
   function anonLabel(value) {
@@ -763,7 +802,11 @@
   }
 
   async function runAction(command, button) {
-    var path = command === 'fetch' ? '/actions/fetch' : '/actions/check';
+    var path = ACTION_PATHS[command];
+    if (!path) {
+      toast('不支持的操作：' + command, 'error');
+      return;
+    }
     setBtnLoading(button, true);
     try {
       var result = await api(path, { method: 'POST', silent: true });
@@ -1205,7 +1248,8 @@
 
     window.PPCharts.bar(el('chart-anon-dist'), {
       items: anonDistribution.map(function (item) {
-        return { name: dash(item && item.name), value: item && item.value };
+        /* 后端已把 -1 / 历史“非HTTP代理”归一为「未知」，这里再做一层兜底映射 */
+        return { name: anonLabel(item && item.name), value: item && item.value };
       }),
       yFormatter: fmtCompact
     });
@@ -1322,7 +1366,7 @@
 
   async function loadSources() {
     var tbody = el('source-tbody');
-    if (tbody && !state.sources) tbody.innerHTML = loadingRow(11);
+    if (tbody && !state.sources) tbody.innerHTML = loadingRow(13);
     try {
       var result = await api('/sources', { silent: true });
       state.sources = result.data || { sources: [] };
@@ -1330,7 +1374,7 @@
     } catch (err) {
       if (err && err.status === 401) return;
       if (!state.sources) {
-        if (tbody) tbody.innerHTML = emptyRow(11, '抓取源加载失败：' + (err.message || '未知错误'));
+        if (tbody) tbody.innerHTML = emptyRow(13, '抓取源加载失败：' + (err.message || '未知错误'));
         toast('抓取源加载失败：' + (err.message || '未知错误'), 'error');
       }
     }
@@ -1353,7 +1397,8 @@
     var filters = currentSourceFilters();
     var filtered = list.filter(function (item) {
       if (filters.keyword) {
-        var haystack = ((item.name || '') + ' ' + (item.label || '') + ' ' + (item.description || '')).toLowerCase();
+        var haystack = [item.name, item.label, item.description, item.category, item.parser]
+          .join(' ').toLowerCase();
         if (haystack.indexOf(filters.keyword) < 0) return false;
       }
       var status = (item.stats && item.stats.status) || 'unknown';
@@ -1362,14 +1407,22 @@
       if (filters.status && filters.status !== 'all') return status === filters.status;
       return true;
     });
+    var builtinCount = 0;
+    var enabledCount = 0;
+    list.forEach(function (item) {
+      if (isBuiltinSource(item)) builtinCount += 1;
+      if (item.enabled) enabledCount += 1;
+    });
     var info = el('source-count-info');
     if (info) {
-      var text = '共 ' + fmtNum(data.total) + ' 个抓取源 · 启用 ' + fmtNum(data.enabled) + ' · 自定义 ' + fmtNum(data.custom);
+      var builtinTotal = isNum(data.builtin) ? toNum(data.builtin) : builtinCount;
+      var text = '共 ' + fmtNum(list.length) + ' 个抓取源 · 启用 ' + fmtNum(isNum(data.enabled) ? toNum(data.enabled) : enabledCount) +
+        ' · 内置 ' + fmtNum(builtinTotal) + ' · 自定义 ' + fmtNum(list.length - builtinTotal);
       if (filtered.length !== list.length) text += ' · 筛选出 ' + filtered.length + ' 个';
       info.textContent = text;
     }
     if (!filtered.length) {
-      tbody.innerHTML = emptyRow(11, list.length ? '没有符合筛选条件的抓取源' : '暂无抓取源');
+      tbody.innerHTML = emptyRow(13, list.length ? '没有符合筛选条件的抓取源' : '暂无抓取源');
       return;
     }
     tbody.innerHTML = filtered.map(sourceRowHtml).join('');
@@ -1378,15 +1431,30 @@
   function sourceRowHtml(item) {
     var stats = item.stats || {};
     var meta = sourceStatusMeta(stats.status || 'unknown');
-    var builtin = item.type === 'builtin';
+    var builtin = isBuiltinSource(item);
     var rate = toNum(stats.success_rate);
     var errorTip = stats.error ? ' title="' + esc(stats.error) + '"' : '';
+    var parser = String(item.parser || '').trim();
+    var parserMeta = sourceParserMeta(parser);
+    var parserCell = parser
+      ? '<span class="tag tag-parser" title="' + esc(parserMeta ? parserMeta.hint : parser) + '">' + esc(parser) + '</span>'
+      : '<span class="faint">--</span>';
+    var urls = Array.isArray(item.urls) ? item.urls : [];
+    var pages = toNum(item.pages);
+    var urlCell = urls.length ? fmtNum(urls.length) : '<span class="faint">未配置</span>';
+    if (urls.length && isFinite(pages) && pages > 1) urlCell += ' <span class="faint">× ' + fmtNum(pages) + ' 页</span>';
+    var urlTip = urls.length
+      ? ' title="' + esc(urls.slice(0, 3).join('  ·  ') + (urls.length > 3 ? '  等 ' + urls.length + ' 个地址' : '')) + '"'
+      : '';
+    var metaText = parserMeta ? parserMeta.label : parser;
     return '<tr data-name="' + esc(item.name) + '">' +
       '<td><span class="status-dot ' + meta.cls + '"' + errorTip + '></span><span class="status-text">' + esc(meta.text) + '</span></td>' +
       '<td><div class="cell-main">' + esc(item.name) + '</div>' +
       '<div class="cell-sub">' + esc(dash(item.label)) + '</div></td>' +
       '<td>' + (builtin ? '<span class="tag">内置</span>' : '<span class="tag tag-accent">自定义</span>') + '</td>' +
       '<td>' + esc(dash(item.category)) + '</td>' +
+      '<td>' + parserCell + '</td>' +
+      '<td class="nowrap"' + urlTip + '>' + urlCell + '</td>' +
       '<td><label class="switch"><input type="checkbox" data-action="toggle" ' + (item.enabled ? 'checked' : '') + '><span class="slider"></span></label></td>' +
       '<td class="nowrap">' + esc(fmtTime(stats.last_check)) + '</td>' +
       '<td class="nowrap">' + fmtNum(stats.count) + ' / ' + fmtNum(stats.valid) + '</td>' +
@@ -1395,10 +1463,16 @@
       '<td class="nowrap">' + fmtNum(stats.consecutive_failures === undefined ? 0 : stats.consecutive_failures) + '</td>' +
       '<td class="col-actions"><div class="table-actions">' +
       '<button type="button" class="btn btn-xs" data-action="test">检测</button>' +
-      '<button type="button" class="btn btn-xs btn-ghost" data-action="edit">编辑</button>' +
-      (builtin ? '' : '<button type="button" class="btn btn-xs btn-danger-ghost" data-action="delete">删除</button>') +
+      '<button type="button" class="btn btn-xs btn-ghost" data-action="edit" title="' + esc(metaText ? '编辑（解析方式：' + metaText + '）' : '编辑') + '">编辑</button>' +
+      (builtin
+        ? '<button type="button" class="btn btn-xs btn-ghost" data-action="reset" title="把该内置源恢复为默认种子配置">恢复默认</button>'
+        : '<button type="button" class="btn btn-xs btn-danger-ghost" data-action="delete">删除</button>') +
       '<button type="button" class="btn btn-xs btn-ghost" data-action="history">历史</button>' +
       '</div></td></tr>';
+  }
+
+  function isBuiltinSource(item) {
+    return !!(item && (item.builtin === true || item.type === 'builtin'));
   }
 
   async function toggleSource(name, enabled, input) {
@@ -1479,6 +1553,33 @@
       loadSources();
     } catch (err) {
       if (err && err.status !== 401) toast((err && err.message) || '删除失败', 'error');
+    }
+  }
+
+  async function resetSource(name, button) {
+    var source = findSource(name);
+    var label = source && source.label ? source.label : name;
+    var confirmed = await confirmDialog({
+      title: '恢复默认配置',
+      message: '确定把内置抓取源「' + label + '」恢复为默认配置吗？当前对 URL、请求头、解析规则、分页等字段的修改都会丢失，恢复后立即生效。',
+      confirmText: '恢复默认',
+      danger: true
+    });
+    if (!confirmed) return;
+    setBtnLoading(button, true);
+    try {
+      var result = await api('/sources/' + encodeURIComponent(name) + '/reset', {
+        method: 'POST',
+        body: {},
+        silent: true
+      });
+      toast(result.message || '已恢复默认配置', 'success');
+      if (modalState.open) closeModal();
+      await loadSources();
+    } catch (err) {
+      if (err && err.status !== 401) toast((err && err.message) || '恢复默认失败', 'error');
+    } finally {
+      setBtnLoading(button, false);
     }
   }
 
@@ -1608,8 +1709,9 @@
 
   /* ---------- 新增 / 编辑表单 ---------- */
 
-  function fieldHtml(label, control, hint) {
-    return '<div class="field"><div class="field-label">' + label + '</div>' + control +
+  function fieldHtml(label, control, hint, className, attrs) {
+    return '<div class="field' + (className ? ' ' + className : '') + '"' + (attrs ? ' ' + attrs : '') + '>' +
+      '<div class="field-label">' + label + '</div>' + control +
       (hint ? '<div class="field-hint">' + esc(hint) + '</div>' : '') +
       '<div class="field-error"></div></div>';
   }
@@ -1624,6 +1726,7 @@
     if (!node) return;
     var field = node.closest ? node.closest('.field') : null;
     if (!field) return;
+    field.classList.remove('hidden');
     field.classList.add('has-error');
     var errorNode = field.querySelector('.field-error');
     if (errorNode) errorNode.textContent = message;
@@ -1635,82 +1738,239 @@
     if (first && first.scrollIntoView) first.scrollIntoView({ block: 'nearest' });
   }
 
+  /* 新源默认值（与 handler/sourceHandler.py 的 DEFAULT_REQUEST_FIELDS / DEFAULT_PARSE_FIELDS 一致） */
+  function sourceDefaults() {
+    return {
+      name: '', label: '', type: 'custom', builtin: false, enabled: true,
+      category: '其他', description: '', interval: 0, priority: 0,
+      method: 'GET', use_proxy: false, timeout: 15, verify_tls: false,
+      headers: {}, post_json: null, delay: 0,
+      urls: [], pages: 1, page_start: 1, page_size: 0, follow: null,
+      parser: 'regex', regex: '', json_path: '',
+      json_ip_field: 'ip', json_port_field: 'port', json_proxy_field: '',
+      xpath_rows: '', xpath_ip: '', xpath_port: '',
+      default_port: 0, encoding: '', concurrency: 0, max_items: 0
+    };
+  }
+
+  function sourceJsonText(value, fallback) {
+    if (value === null || value === undefined || value === '') return fallback || '';
+    if (typeof value === 'string') return value;
+    try { return JSON.stringify(value, null, 2); } catch (err) { return fallback || ''; }
+  }
+
+  function sourceSectionStart(title, sub) {
+    return '<section class="form-section"><div class="form-section-head"><h4>' + esc(title) + '</h4>' +
+      (sub ? '<span>' + esc(sub) + '</span>' : '') + '</div><div class="form-grid">';
+  }
+
+  function sourceSwitchField(name, label, value, text) {
+    return fieldHtml(label, '<label class="switch"><input type="checkbox" name="' + name + '"' +
+      (value ? ' checked' : '') + '><span class="slider"></span><span class="switch-text">' + esc(text) + '</span></label>');
+  }
+
+  function sourceNumField(name, label, value, min, max, hint, className, attrs) {
+    return fieldHtml(label,
+      '<input type="number" name="' + name + '" step="1" min="' + min + '" max="' + max + '" value="' +
+      esc(value === null || value === undefined ? '' : value) + '">', hint, className, attrs);
+  }
+
+  function sourceTextField(name, label, value, hint, placeholder, className, attrs) {
+    return fieldHtml(label,
+      '<input type="text" name="' + name + '" value="' +
+      esc(value === null || value === undefined ? '' : value) + '"' +
+      (placeholder ? ' placeholder="' + esc(placeholder) + '"' : '') + '>', hint, className, attrs);
+  }
+
+  function sourceAreaField(name, label, value, rows, hint, placeholder, className, attrs) {
+    return fieldHtml(label,
+      '<textarea name="' + name + '" rows="' + rows + '" spellcheck="false"' +
+      (placeholder ? ' placeholder="' + esc(placeholder) + '"' : '') + '>' +
+      esc(value === null || value === undefined ? '' : value) + '</textarea>', hint, className, attrs);
+  }
+
+  /* 根据 parser 动态显隐解析规则字段 */
+  function syncSourceParserFields(root) {
+    if (!root) return;
+    var parserNode = root.querySelector('[name="parser"]');
+    var parser = parserNode ? String(parserNode.value || 'regex') : 'regex';
+    var visible = null;
+    if (SOURCE_PARSER_FIELDS.hasOwnProperty(parser)) visible = SOURCE_PARSER_FIELDS[parser];
+    $all('[data-parser-field]', root).forEach(function (node) {
+      var fields = String(node.getAttribute('data-parser-field') || '').split(/\s+/);
+      var show = !visible || fields.indexOf(parser) >= 0;
+      node.classList.toggle('hidden', !show);
+      if (!show) {
+        node.classList.remove('has-error');
+        var errorNode = node.querySelector('.field-error');
+        if (errorNode) errorNode.textContent = '';
+      }
+    });
+    var hintNode = root.querySelector('[data-parser-hint]');
+    var meta = sourceParserMeta(parser);
+    if (hintNode) hintNode.textContent = meta ? meta.hint : '';
+  }
+
   function openSourceForm(source) {
     var editing = !!source;
-    var builtin = editing && source.type === 'builtin';
-    var data = source || {
-      name: '', label: '', type: 'custom', enabled: true, category: '其他', description: '',
-      urls: [], parser: 'regex', regex: '', json_path: '', headers: {}, use_proxy: false,
-      interval: 480, priority: 0
-    };
-    var urlsText = Array.isArray(data.urls) ? data.urls.join('\n') : '';
-    var headersText = '{}';
-    try {
-      headersText = JSON.stringify(data.headers && typeof data.headers === 'object' ? data.headers : {}, null, 2);
-    } catch (err) {
-      headersText = '{}';
-    }
-    var readonly = builtin ? ' disabled' : '';
+    var builtin = editing && isBuiltinSource(source);
+    var data = editing ? source : sourceDefaults();
+    var urlsText = Array.isArray(data.urls) ? data.urls.join('\n') : (typeof data.urls === 'string' ? data.urls : '');
+    var headersText = sourceJsonText(data.headers, '{}');
+    var postJsonText = sourceJsonText(data.post_json, '');
+    var followText = sourceJsonText(data.follow, '');
+    var method = String(data.method || 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET';
+    var parser = SOURCE_PARSER_FIELDS.hasOwnProperty(String(data.parser || '')) ? String(data.parser) : 'regex';
+    var readonly = editing ? ' disabled' : '';
+
     var html = '<div class="form">';
     if (builtin) {
-      html += '<div class="form-tip">该抓取源为「内置源」，抓取 URL 与解析规则由代码定义，仅可修改启用状态、展示信息、分类、抓取间隔与优先级。</div>';
+      html += '<div class="form-tip">该源为「内置源」：v3.1 起全部字段均已配置化，可像自定义源一样修改 URL、请求头、解析规则等（仅名称固定）；保存后立即生效，随时可点「恢复默认」还原种子配置。</div>';
     }
-    html += '<div class="form-grid">';
-    html += fieldHtml('名称 / Name（必填）',
-      '<input type="text" name="name" value="' + esc(editing ? data.name : '') + '"' + (editing ? ' disabled' : '') +
+    if (editing) {
+      var metaParts = [builtin ? '内置源' : '自定义源'];
+      if (data.seed_version) metaParts.push('种子版本 ' + data.seed_version);
+      if (data.created_at) metaParts.push('创建于 ' + data.created_at);
+      if (data.updated_at) metaParts.push('最近更新 ' + data.updated_at + (data.updated_by ? '（' + data.updated_by + '）' : ''));
+      html += '<div class="form-meta">' + esc(metaParts.join(' · ')) + '</div>';
+    }
+
+    /* ---- 基本信息 ---- */
+    html += sourceSectionStart('基本信息', '标识、展示与调度');
+    html += fieldHtml('名称 / Name' + (editing ? '' : '<span class="req">*</span>'),
+      '<input type="text" name="name" value="' + esc(editing ? data.name : '') + '"' + readonly +
       ' placeholder="字母开头，3-32 位字母/数字/下划线">',
       editing ? '名称创建后不可修改' : '需匹配 ^[A-Za-z][A-Za-z0-9_]{2,31}$，且不能与内置源重名');
-    html += fieldHtml('展示名称 / Label', '<input type="text" name="label" value="' + esc(data.label || '') + '">');
+    html += fieldHtml('展示名称 / Label<span class="req">*</span>',
+      '<input type="text" name="label" maxlength="64" value="' + esc(data.label || '') + '">',
+      '必填，最多 64 个字符');
     html += fieldHtml('分类', '<select name="category">' + SOURCE_CATEGORIES.map(function (name) {
       return '<option value="' + esc(name) + '"' + (data.category === name ? ' selected' : '') + '>' + esc(name) + '</option>';
     }).join('') + '</select>');
-    html += fieldHtml('启用状态',
-      '<label class="switch"><input type="checkbox" name="enabled"' + (data.enabled ? ' checked' : '') +
-      '><span class="slider"></span><span class="switch-text">启用</span></label>');
-    html += '<div class="span-2">' + fieldHtml('抓取 URL（每行一个，1~20 个 http(s) 地址）',
-      '<textarea name="urls" rows="3" spellcheck="false"' + readonly + ' placeholder="每行一个以 http 开头的抓取地址">' +
-      esc(urlsText) + '</textarea>') + '</div>';
-    html += fieldHtml('解析方式', '<select name="parser"' + readonly + '>' +
-      '<option value="regex"' + (data.parser === 'json' ? '' : ' selected') + '>正则 regex</option>' +
-      '<option value="json"' + (data.parser === 'json' ? ' selected' : '') + '>JSON 路径 json</option>' +
-      '</select>');
-    html += fieldHtml('JSON 路径', '<input type="text" name="json_path" value="' + esc(data.json_path || '') + '"' +
-      readonly + ' placeholder="如 data.list">', 'parser=json 时使用');
-    html += '<div class="span-2">' + fieldHtml('解析字段 / 正则',
-      '<textarea name="regex" rows="2" spellcheck="false"' + readonly +
-      ' placeholder="\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}:\\d+">' + esc(data.regex || '') + '</textarea>',
-      'parser=regex 时必填，且必须可被 re.compile 编译') + '</div>';
-    html += '<div class="span-2">' + fieldHtml('自定义请求头（JSON 对象）',
-      '<textarea name="headers" rows="3" spellcheck="false"' + readonly + '>' + esc(headersText) + '</textarea>') + '</div>';
-    html += '<div class="span-2">' + fieldHtml('描述',
-      '<textarea name="description" rows="2">' + esc(data.description || '') + '</textarea>') + '</div>';
-    html += fieldHtml('抓取间隔（分钟）',
-      '<input type="number" name="interval" min="0" step="1" value="' +
-      esc(data.interval === undefined || data.interval === null ? 0 : data.interval) + '">',
-      '0 = 跟随后端全局抓取间隔');
-    html += fieldHtml('优先级',
-      '<input type="number" name="priority" step="1" value="' +
-      esc(data.priority === undefined || data.priority === null ? 0 : data.priority) + '">');
-    html += fieldHtml('使用上游代理',
-      '<label class="switch"><input type="checkbox" name="use_proxy"' + (data.use_proxy ? ' checked' : '') + readonly +
-      '><span class="slider"></span><span class="switch-text">拉取时走代理</span></label>');
-    html += '</div></div>';
+    html += sourceSwitchField('enabled', '启用状态', data.enabled, '启用');
+    html += sourceAreaField('description', '描述', data.description || '', 2, '最多 512 个字符', '该抓取源的说明（可选）', 'span-2');
+    html += sourceNumField('interval', '抓取间隔（分钟）', data.interval === undefined || data.interval === null ? 0 : data.interval,
+      0, 10080, '0 = 跟随全局 FETCH_INTERVAL');
+    html += sourceNumField('priority', '优先级', data.priority === undefined || data.priority === null ? 0 : data.priority,
+      -100, 100, '调度排序用，-100 ~ 100，数值越大越优先');
+    html += '</div></section>';
+
+    /* ---- 请求配置 ---- */
+    html += sourceSectionStart('请求配置', '请求方式、超时、请求头与 POST 体');
+    html += fieldHtml('请求方式 / Method', '<select name="method">' +
+      ['GET', 'POST'].map(function (value) {
+        return '<option value="' + value + '"' + (method === value ? ' selected' : '') + '>' + value + '</option>';
+      }).join('') + '</select>', 'POST 时会发送下方 post_json 请求体');
+    html += sourceSwitchField('use_proxy', '使用上游代理', data.use_proxy, '拉取时走代理');
+    html += sourceNumField('timeout', '请求超时（秒）', data.timeout === undefined || data.timeout === null ? 15 : data.timeout,
+      3, 120, '后端允许范围 3 ~ 120 秒');
+    html += fieldHtml('请求延迟（秒）',
+      '<input type="number" name="delay" step="0.1" min="0" max="10" value="' +
+      esc(data.delay === undefined || data.delay === null ? 0 : data.delay) + '">',
+      '每次请求前的等待秒数，0 ~ 10（可带小数，用于规避反爬）');
+    html += sourceSwitchField('verify_tls', '校验 TLS 证书', data.verify_tls, '校验证书');
+    html += sourceTextField('encoding', '响应编码', data.encoding || '', '留空 = 自动探测（UTF-8 / 页面声明）', '如 gbk、utf-8');
+    html += sourceAreaField('headers', '自定义请求头（JSON 对象）', headersText, 3,
+      'JSON 对象，最多 20 个键；键与值都必须是字符串，禁止换行/空字符',
+      '{\n  "User-Agent": "Mozilla/5.0"\n}', 'span-2');
+    html += sourceAreaField('post_json', 'POST JSON 请求体', postJsonText, 3,
+      'method=POST 时发送；支持 {offset} 占位（按 page_start + page_size*页码 计算）；留空表示不发送请求体',
+      '{\n  "offset": "{offset}"\n}', 'span-2');
+    html += '</div></section>';
+
+    /* ---- 抓取地址 ---- */
+    html += sourceSectionStart('抓取地址', 'URL、分页展开与二次请求');
+    html += sourceAreaField('urls', '抓取 URL（每行一个，1~30 个）', urlsText, 4,
+      '一行一个 http(s) 地址；可用 {page} 分页占位，按 pages 从 page_start 开始展开',
+      'https://example.com/list/{page}', 'span-2');
+    html += sourceNumField('pages', '分页数量', data.pages === undefined || data.pages === null ? 1 : data.pages,
+      1, 50, '{page} 占位展开的页数，1 = 不分页');
+    html += sourceNumField('page_start', '起始页码', data.page_start === undefined || data.page_start === null ? 1 : data.page_start,
+      0, 1000, '分页起始值（0 也允许）');
+    html += sourceNumField('page_size', '分页步长', data.page_size === undefined || data.page_size === null ? 0 : data.page_size,
+      0, 1000, 'POST offset 计算用；0 = 直接使用页码');
+    html += sourceAreaField('follow', '二次请求 / follow（JSON 对象）', followText, 3,
+      '先从列表页按 link_regex 取出详情链接，再请求详情页（prefix 用于补全相对链接）；留空表示不启用',
+      '{\n  "link_regex": "/detail/\\\\d+",\n  "prefix": "https://example.com"\n}', 'span-2');
+    html += '</div></section>';
+
+    /* ---- 解析规则 ---- */
+    html += sourceSectionStart('解析规则', '按 parser 动态显示相关字段');
+    html += fieldHtml('解析方式 / Parser', '<select name="parser">' + SOURCE_PARSERS.map(function (item) {
+      return '<option value="' + esc(item.value) + '"' + (parser === item.value ? ' selected' : '') + '>' +
+        esc(item.label) + '</option>';
+    }).join('') + '</select>', '切换解析方式后，下方只显示该方式需要的字段');
+    html += '<div class="form-note span-2" data-parser-hint></div>';
+    html += sourceAreaField('regex', '提取正则 / Regex', data.regex || '', 3,
+      'regex 必填；json_embed 用于提取 JSON 文本；base64_regex 用于提取 base64 串（有捕获组时取第 1 组）',
+      '例如 \\d{1,3}(\\.\\d{1,3}){3}:\\d+', 'span-2', 'data-parser-field="regex json_embed base64_regex"');
+    html += sourceTextField('json_path', 'JSON 路径 / json_path', data.json_path || '',
+      '如 data.list；留空表示响应根节点', 'data.list', '', 'data-parser-field="json json_embed"');
+    html += sourceTextField('json_ip_field', 'JSON IP 字段', data.json_ip_field || '',
+      '默认 ip', 'ip', '', 'data-parser-field="json json_embed"');
+    html += sourceTextField('json_port_field', 'JSON 端口字段', data.json_port_field || '',
+      '默认 port；源只给 IP 时配合下方「默认端口」', 'port', '', 'data-parser-field="json json_embed"');
+    html += sourceTextField('json_proxy_field', 'JSON 完整代理字段', data.json_proxy_field || '',
+      '字段值直接是 ip:port 时使用，优先级高于 IP/端口字段；可留空', 'proxy', '', 'data-parser-field="json json_embed"');
+    html += sourceTextField('xpath_rows', 'XPath 行选择器 / xpath_rows', data.xpath_rows || '',
+      '如 //table//tr', '//table//tr', '', 'data-parser-field="xpath xpath_js"');
+    html += sourceTextField('xpath_ip', 'XPath IP / xpath_ip', data.xpath_ip || '',
+      '如 ./td[1]/text()；xpath_js 时指向包含 JS 的文本', './td[1]/text()', '', 'data-parser-field="xpath xpath_js"');
+    html += sourceTextField('xpath_port', 'XPath 端口 / xpath_port', data.xpath_port || '',
+      '如 ./td[2]/text()；可留空（源只给 IP 时用固定端口）', './td[2]/text()', '', 'data-parser-field="xpath xpath_js"');
+    html += sourceNumField('default_port', '默认端口', data.default_port === undefined || data.default_port === null ? 0 : data.default_port,
+      0, 65535, '源只提供 IP 时补上的固定端口，0 = 不补');
+    html += '</div></section>';
+
+    /* ---- 高级 ---- */
+    html += sourceSectionStart('高级', '并发与保留上限');
+    html += sourceNumField('concurrency', '单源并发', data.concurrency === undefined || data.concurrency === null ? 0 : data.concurrency,
+      0, 20, '同时抓取该源 URL 的并发数，0 = 使用全局 FETCH_SOURCE_CONCURRENCY');
+    html += sourceNumField('max_items', '单源保留上限', data.max_items === undefined || data.max_items === null ? 0 : data.max_items,
+      0, 1000000, '该源单次最多保留的代理数，0 = 使用全局 FETCH_MAX_PROXIES_PER_SOURCE');
+    html += '</div></section>';
+    html += '</div>';
+
+    var buttons = [{ label: '取消', className: 'btn-ghost', onClick: closeModal }];
+    if (builtin) {
+      buttons.push({
+        label: '恢复默认',
+        className: 'btn-danger-ghost',
+        onClick: function (button) { resetSource(source.name, button); }
+      });
+    }
+    buttons.push({
+      label: editing ? '保存修改' : '创建抓取源',
+      className: 'btn-primary',
+      onClick: function (button) { submitSourceForm(button, source); }
+    });
+
     openModal({
-      title: editing ? '编辑抓取源 · ' + (data.label || data.name) : '新增自定义抓取源',
+      title: editing
+        ? (builtin ? '编辑内置抓取源 · ' : '编辑抓取源 · ') + (data.label || data.name)
+        : '新增自定义抓取源',
       wide: true,
       body: html,
-      buttons: [
-        { label: '取消', className: 'btn-ghost', onClick: closeModal },
-        { label: editing ? '保存修改' : '创建抓取源', className: 'btn-primary', onClick: function (button) { submitSourceForm(button, source); } }
-      ]
+      buttons: buttons
     });
+
+    var root = el('modal-body');
+    if (root) {
+      var parserNode = root.querySelector('[name="parser"]');
+      if (parserNode) parserNode.addEventListener('change', function () { syncSourceParserFields(root); });
+      syncSourceParserFields(root);
+      /* 编辑内置源时名称只读，跳过 disabled 控件聚焦到第一个可编辑项 */
+      setTimeout(function () {
+        var firstEditable = root.querySelector('input:not(:disabled), select:not(:disabled), textarea:not(:disabled)');
+        if (firstEditable && firstEditable.focus) firstEditable.focus();
+      }, 40);
+    }
   }
 
-  async function submitSourceForm(button, source) {
-    var root = el('modal-body');
-    if (!root) return;
-    var editing = !!source;
-    var builtin = editing && source.type === 'builtin';
+  /* 读取表单 → 提交载荷（校验规则与 handler/sourceHandler.py 对齐） */
+  function collectSourcePayload(root, editing) {
+    var errors = {};
+    var payload = {};
     var getValue = function (name) {
       var node = root.querySelector('[name="' + name + '"]');
       return node ? String(node.value == null ? '' : node.value) : '';
@@ -1719,78 +1979,197 @@
       var node = root.querySelector('[name="' + name + '"]');
       return !!(node && node.checked);
     };
-    clearFormErrors(root);
-    var errors = {};
-    var name = getValue('name').trim();
-    var urls = getValue('urls').split('\n').map(function (line) { return line.trim(); }).filter(Boolean);
-    var parser = getValue('parser') || 'regex';
-    var regex = getValue('regex');
-    var jsonPath = getValue('json_path').trim();
-    var headersRaw = getValue('headers').trim() || '{}';
-    var interval = toNum(getValue('interval'));
-    var priority = toNum(getValue('priority'));
-    var headers = {};
+    var trim = function (value) { return value.trim(); };
+    var readInt = function (name, label, min, max) {
+      var raw = trim(getValue(name));
+      if (!raw) { errors[name] = label + '不能为空'; return null; }
+      var number = Number(raw);
+      if (!isFinite(number) || Math.floor(number) !== number) {
+        errors[name] = label + '必须为整数';
+        return null;
+      }
+      if (number < min || number > max) {
+        errors[name] = label + '需在 ' + min + ' ~ ' + max + ' 之间';
+        return null;
+      }
+      return number;
+    };
+
     if (!editing) {
+      var name = trim(getValue('name'));
       if (!name) errors.name = '请输入名称';
       else if (!/^[A-Za-z][A-Za-z0-9_]{2,31}$/.test(name)) errors.name = '名称需字母开头，3-32 位字母/数字/下划线';
+      else payload.name = name;
     }
-    if (!builtin) {
-      if (!urls.length) errors.urls = '至少填写 1 个抓取 URL';
-      else if (urls.length > 20) errors.urls = '最多填写 20 个抓取 URL';
-      else if (urls.some(function (line) { return !/^https?:\/\/\S+$/i.test(line); })) errors.urls = 'URL 必须为 http(s) 地址';
-      if (parser === 'regex' && !regex.trim()) errors.regex = '解析方式为正则时，解析字段必填';
-      try {
-        var parsedHeaders = JSON.parse(headersRaw);
-        if (!parsedHeaders || typeof parsedHeaders !== 'object' || Array.isArray(parsedHeaders)) {
-          errors.headers = '请求头必须为 JSON 对象';
-        } else {
-          headers = parsedHeaders;
-        }
-      } catch (err) {
-        errors.headers = '请求头 JSON 解析失败：' + err.message;
+    var label = trim(getValue('label'));
+    if (!label) errors.label = '请输入展示名称';
+    else if (label.length > 64) errors.label = '展示名称不能超过 64 个字符';
+    else payload.label = label;
+
+    var category = getValue('category') || '其他';
+    if (SOURCE_CATEGORIES.indexOf(category) < 0) errors.category = '分类必须是：' + SOURCE_CATEGORIES.join('/');
+    else payload.category = category;
+
+    var description = trim(getValue('description'));
+    if (description.length > 512) errors.description = '描述不能超过 512 个字符';
+    else payload.description = description;
+
+    payload.enabled = getChecked('enabled');
+    payload.interval = readInt('interval', '抓取间隔', 0, 10080);
+    payload.priority = readInt('priority', '优先级', -100, 100);
+
+    var method = String(getValue('method') || 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'POST') errors.method = '仅支持 GET / POST';
+    else payload.method = method;
+    payload.use_proxy = getChecked('use_proxy');
+    payload.timeout = readInt('timeout', '请求超时', 3, 120);
+    var delayRaw = trim(getValue('delay'));
+    if (delayRaw === '') {
+      payload.delay = 0;
+    } else {
+      var delayNumber = Number(delayRaw);
+      if (!isFinite(delayNumber) || delayNumber < 0 || delayNumber > 10) {
+        errors.delay = '请求延迟需在 0 ~ 10 秒之间';
+      } else {
+        payload.delay = Math.round(delayNumber * 100) / 100;
       }
     }
-    if (!isFinite(interval) || interval < 0) errors.interval = '抓取间隔必须为 0 或正整数';
-    if (!isFinite(priority)) errors.priority = '优先级必须为数字';
-    if (Object.keys(errors).length) {
-      applyFormErrors(root, errors);
+    payload.verify_tls = getChecked('verify_tls');
+    payload.encoding = trim(getValue('encoding'));
+    if (payload.encoding.length > 500) errors.encoding = '响应编码不能超过 500 个字符';
+
+    var headersRaw = trim(getValue('headers')) || '{}';
+    try {
+      var headers = JSON.parse(headersRaw);
+      if (!headers || typeof headers !== 'object' || Array.isArray(headers)) {
+        errors.headers = '请求头必须为 JSON 对象';
+      } else {
+        var headerKeys = Object.keys(headers);
+        if (headerKeys.length > 20) {
+          errors.headers = '自定义请求头不能超过 20 个';
+        } else {
+          var headerError = '';
+          headerKeys.forEach(function (key) {
+            var headerValue = headers[key];
+            if (typeof headerValue !== 'string') headerError = '请求头的键和值都必须是字符串';
+            else if (/[\r\n\0]/.test(key + headerValue)) headerError = '请求头不能包含换行/空字符';
+          });
+          if (headerError) errors.headers = headerError;
+          else payload.headers = headers;
+        }
+      }
+    } catch (err) {
+      errors.headers = '请求头 JSON 解析失败：' + err.message;
+    }
+
+    var postRaw = trim(getValue('post_json'));
+    if (!postRaw) {
+      payload.post_json = null;
+    } else {
+      try {
+        var postJson = JSON.parse(postRaw);
+        if (!postJson || typeof postJson !== 'object' || Array.isArray(postJson)) errors.post_json = 'POST 请求体必须为 JSON 对象';
+        else payload.post_json = postJson;
+      } catch (err) {
+        errors.post_json = 'POST 请求体 JSON 解析失败：' + err.message;
+      }
+    }
+
+    var urls = getValue('urls').split(/\r?\n/).map(trim).filter(Boolean);
+    if (!urls.length) errors.urls = '至少填写 1 个抓取 URL';
+    else if (urls.length > 30) errors.urls = '最多填写 30 个抓取 URL';
+    else if (urls.some(function (line) { return !/^https?:\/\/\S+$/i.test(line); })) {
+      errors.urls = 'URL 必须以 http:// 或 https:// 开头';
+    } else payload.urls = urls;
+
+    payload.pages = readInt('pages', '分页数量', 1, 50);
+    payload.page_start = readInt('page_start', '起始页码', 0, 1000);
+    payload.page_size = readInt('page_size', '分页步长', 0, 1000);
+
+    var followRaw = trim(getValue('follow'));
+    if (!followRaw) {
+      payload.follow = null;
+    } else {
+      try {
+        var follow = JSON.parse(followRaw);
+        if (!follow || typeof follow !== 'object' || Array.isArray(follow)) {
+          errors.follow = 'follow 必须为 JSON 对象或留空';
+        } else if (!follow.link_regex) {
+          errors.follow = 'follow.link_regex 不能为空';
+        } else {
+          payload.follow = {
+            link_regex: String(follow.link_regex),
+            prefix: follow.prefix === undefined || follow.prefix === null ? '' : String(follow.prefix)
+          };
+        }
+      } catch (err) {
+        errors.follow = 'follow JSON 解析失败：' + err.message;
+      }
+    }
+
+    var parser = getValue('parser') || 'regex';
+    if (!SOURCE_PARSER_FIELDS.hasOwnProperty(parser)) errors.parser = '未知的解析方式：' + parser;
+    else payload.parser = parser;
+
+    payload.regex = getValue('regex');
+    if (payload.regex.length > 500) errors.regex = '正则表达式不能超过 500 个字符';
+    if ((parser === 'regex' || parser === 'json_embed') && !payload.regex) {
+      errors.regex = parser === 'json_embed' ? 'json_embed 解析必须填写提取 JSON 的正则' : '正则解析必须填写正则表达式';
+    }
+    payload.json_path = trim(getValue('json_path'));
+    payload.json_ip_field = trim(getValue('json_ip_field'));
+    payload.json_port_field = trim(getValue('json_port_field'));
+    payload.json_proxy_field = trim(getValue('json_proxy_field'));
+    payload.xpath_rows = trim(getValue('xpath_rows'));
+    payload.xpath_ip = trim(getValue('xpath_ip'));
+    payload.xpath_port = trim(getValue('xpath_port'));
+    ['json_path', 'json_ip_field', 'json_port_field', 'json_proxy_field',
+      'xpath_rows', 'xpath_ip', 'xpath_port'].forEach(function (field) {
+      if (payload[field].length > 500 && !errors[field]) errors[field] = field + ' 不能超过 500 个字符';
+    });
+    if (parser === 'xpath' || parser === 'xpath_js') {
+      if (!payload.xpath_rows && !errors.xpath_rows) errors.xpath_rows = 'XPath 解析必须填写行选择器';
+      if (!payload.xpath_ip && !errors.xpath_ip) errors.xpath_ip = 'XPath 解析必须填写 IP 选择器';
+    }
+
+    payload.default_port = readInt('default_port', '默认端口', 0, 65535);
+    payload.concurrency = readInt('concurrency', '单源并发', 0, 20);
+    payload.max_items = readInt('max_items', '单源保留上限', 0, 1000000);
+    return { payload: payload, errors: errors };
+  }
+
+  async function submitSourceForm(button, source) {
+    var root = el('modal-body');
+    if (!root) return;
+    var editing = !!source;
+    clearFormErrors(root);
+    var collected = collectSourcePayload(root, editing);
+    if (Object.keys(collected.errors).length) {
+      applyFormErrors(root, collected.errors);
       toast('请检查表单填写', 'warning');
       return;
     }
-    var payload = {
-      label: getValue('label').trim(),
-      category: getValue('category') || '其他',
-      description: getValue('description').trim(),
-      enabled: getChecked('enabled'),
-      interval: Math.round(interval),
-      priority: Math.round(priority)
-    };
-    if (!builtin) {
-      payload.urls = urls;
-      payload.parser = parser;
-      payload.regex = regex;
-      payload.json_path = jsonPath;
-      payload.headers = headers;
-      payload.use_proxy = getChecked('use_proxy');
-    }
-    if (!editing) payload.name = name;
     setBtnLoading(button, true);
     try {
       var result;
       if (editing) {
-        result = await api('/sources/' + encodeURIComponent(source.name), { method: 'PUT', body: payload, silent: true });
+        result = await api('/sources/' + encodeURIComponent(source.name), {
+          method: 'PUT', body: collected.payload, silent: true
+        });
       } else {
-        result = await api('/sources', { method: 'POST', body: payload, silent: true });
+        result = await api('/sources', { method: 'POST', body: collected.payload, silent: true });
       }
       closeModal();
       toast(result.message || '已保存', 'success');
-      loadSources();
+      await loadSources();
     } catch (err) {
       if (err && err.status === 401) return;
       if (err && err.payload && err.payload.details && typeof err.payload.details === 'object') {
         Object.keys(err.payload.details).forEach(function (key) {
           markFieldError(root, key, String(err.payload.details[key]));
         });
+        var firstError = root.querySelector('.field.has-error');
+        if (firstError && firstError.scrollIntoView) firstError.scrollIntoView({ block: 'nearest' });
       }
       toast((err && err.message) || '保存失败', 'error');
     } finally {
@@ -1807,6 +2186,7 @@
     var action = button.getAttribute('data-action');
     if (action === 'test') testSource(name, button);
     else if (action === 'edit') openSourceForm(findSource(name));
+    else if (action === 'reset') resetSource(name, button);
     else if (action === 'delete') deleteSource(name);
     else if (action === 'history') openSourceHistory(name);
   }
@@ -2606,7 +2986,8 @@
     var sidebarNav = el('sidebar-nav');
     if (sidebarNav) {
       sidebarNav.addEventListener('click', function (event) {
-        var link = event.target.closest ? event.target.closest('a[data-route]') : null;
+        /* 站内路由与外链（API 门户）点击后都收起移动端侧边栏 */
+        var link = event.target.closest ? event.target.closest('a') : null;
         if (link) closeSidebar();
       });
     }
@@ -2614,6 +2995,8 @@
     bindClick('btn-fetch', function () { runAction('fetch', el('btn-fetch')); });
     bindClick('btn-check', function () { runAction('check', el('btn-check')); });
     bindClick('btn-source-check', function () { runSourceCheckAction(el('btn-source-check')); });
+    bindClick('btn-region-backfill', function () { runAction('region-backfill', el('btn-region-backfill')); });
+    bindClick('btn-anonymity-backfill', function () { runAction('anonymity-backfill', el('btn-anonymity-backfill')); });
     bindClick('btn-top-refresh', refreshCurrentPage);
     bindClick('btn-logout', logout);
 

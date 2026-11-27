@@ -1,4 +1,4 @@
-# ProxyPool 管理后台 API 契约（v3.0）
+# ProxyPool 管理后台 API 契约（v3.1；兼容 v3.0）
 
 > 本文件是前后端并行开发的**唯一接口契约**。前端（`templates/admin.html` + `static/admin/*`）必须严格按照本契约调用接口；后端实现与本契约保持一致。
 >
@@ -42,7 +42,7 @@ static/admin/admin.js         路由、请求封装、各页面渲染与交互
 无需登录即可调用。返回当前登录状态与 CSRF token（未登录时 `csrf` 为 `null`，登录成功后返回新 token）。
 
 ```json
-{"ok": true, "data": {"authenticated": true, "username": "admin", "csrf": "c1a2...", "version": "3.0.0", "expires_in": 43200}}
+{"ok": true, "data": {"authenticated": true, "username": "admin", "csrf": "c1a2...", "version": "3.1.0", "expires_in": 43200}}
 ```
 
 ### `POST /admin/api/login`
@@ -65,7 +65,7 @@ static/admin/admin.js         路由、请求封装、各页面渲染与交互
 
 ```json
 {"ok": true, "data": {
-  "version": "3.0.0",
+  "version": "3.1.0",
   "now": "2026-11-27 17:00:00",
   "pool": {
     "total": 2515,
@@ -115,7 +115,7 @@ static/admin/admin.js         路由、请求封装、各页面渲染与交互
     ]
   },
   "type_distribution": [{"name": "http", "value": 2355}],
-  "anonymous_distribution": [{"name": "高匿", "value": 2163}, {"name": "匿名", "value": 40}, {"name": "透明", "value": 12}, {"name": "未知/非HTTP", "value": 300}],
+  "anonymous_distribution": [{"name": "高匿", "value": 2163}, {"name": "匿名", "value": 40}, {"name": "透明", "value": 12}, {"name": "未知", "value": 300}],
   "region_top": [{"name": "浙江省温州市 联通", "count": 120}],
   "source_yield": [{"name": "customProxy01", "fetched": 677066, "alive": 2509, "rate": 0.37, "status": "ok"}],
   "source_status": [{"name": "freeProxy03", "label": "快代理", "enabled": true, "status": "ok", "duration_ms": 3300, "count": 120, "valid": 118, "success_rate": 80.0, "consecutive_failures": 0, "last_check": "2026-11-27 16:40:00"}],
@@ -142,7 +142,7 @@ static/admin/admin.js         路由、请求封装、各页面渲染与交互
   "category": "国内",                     // 国内 | 国外 | 开源列表 | 其他
   "description": "快代理免费代理列表",
   "urls": ["https://www.kuaidaili.com/..."],   // builtin 可为空数组；custom 必填
-  "parser": "regex",                      // custom: regex | json
+  "parser": "regex",                      // v3.1 支持 regex/json/json_embed/xpath/xpath_js/base64_regex/text
   "regex": "\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}:\\d+",
   "json_path": "",                        // parser=json 时使用，如 data.list
   "headers": {},                          // 可选自定义请求头
@@ -167,10 +167,10 @@ static/admin/admin.js         路由、请求封装、各页面渲染与交互
  "json_path": "", "headers": {}, "category": "其他", "description": "",
  "enabled": true, "use_proxy": false, "interval": 480, "priority": 0}
 ```
-校验：`name` 必须匹配 `^[A-Za-z][A-Za-z0-9_]{2,31}$` 且不能与内置源重名；`urls` 必须为 1~20 个 http(s) 地址；`regex` 在 parser=regex 时必填且能被 `re.compile` 编译；headers 为对象。成功 201：`{"ok": true, "data": {"source": {...同 4.1 单条...}}, "message": "抓取源已添加"}`
+校验：`name` 必须匹配 `^[A-Za-z][A-Za-z0-9_]{2,31}$` 且不能与内置源重名；`urls` 必须为 1~30 个 http(s) 地址；`regex` 在 parser=regex 时必填且能被 `re.compile` 编译；headers 为对象。成功 201：`{"ok": true, "data": {"source": {...同 4.1 单条...}}, "message": "抓取源已添加"}`
 
 ### 4.3 `PUT /admin/api/sources/<name>` 修改
-请求体为**部分字段**（同 4.2，不含 `name`）。内置源只允许修改：`enabled`、`label`、`description`、`category`、`interval`、`priority`（修改 URL/解析规则返回 400 `{"code": "builtin_readonly", "error": "内置抓取源的抓取逻辑由代码定义，仅可修改启用状态与展示信息"}`）。成功：`{"ok": true, "data": {"source": {...}}, "message": "已保存"}`
+请求体为**部分字段**（同 4.2，不含 `name`）。**v3.1 起内置源与自定义源一致，除 `name` 外所有字段均可修改**（见 §10.1；`POST /admin/api/sources/<name>/reset` 可恢复默认）。成功：`{"ok": true, "data": {"source": {...}}, "message": "已保存"}`
 
 ### 4.4 `DELETE /admin/api/sources/<name>`
 仅自定义源可删；内置源返回 400 `{"code": "builtin_readonly"}`。成功：`{"ok": true, "message": "已删除"}`
@@ -303,7 +303,7 @@ static/admin/admin.js         路由、请求封装、各页面渲染与交互
 组件健康（管理页面顶栏状态灯也用它）：
 ```json
 {"ok": true, "data": {"status": "ok|degraded", "redis": {"ok": true, "latency_ms": 1}, "scheduler": {"online": true, "heartbeat_age": 3},
-  "version": "3.0.0", "uptime_seconds": 19000}}
+  "version": "3.1.0", "uptime_seconds": 19000}}
 ```
 
 ---
@@ -312,7 +312,7 @@ static/admin/admin.js         路由、请求封装、各页面渲染与交互
 
 | 路径 | 说明 |
 | --- | --- |
-| `GET /health` | 纯健康检查（不需要登录）：`{"status":"ok","version":"3.0.0","redis":true,"scheduler":true,"pool_size":2515,"time":"..."}`；异常时 503 |
+| `GET /health` | 纯健康检查（不需要登录）：`{"status":"ok","version":"3.1.0","redis":true,"scheduler":true,"pool_size":2515,"time":"..."}`；异常时 503 |
 | `GET /metrics` | Prometheus 文本格式指标（不需要登录） |
 | `GET /stats/` | 代理池统计摘要 JSON（同旧 `/count/` 结构 + 扩展字段） |
 
@@ -355,3 +355,75 @@ PPCharts.destroy(el)   // 移除时清理
 ```
 
 （文档结束）
+
+---
+
+## 10. v3.1 变更补充（抓取源配置化 / API 门户 / 接口开关）
+
+### 10.1 抓取源：内置源与自定义源统一配置模型
+
+`GET /admin/api/sources` 每个源在原有字段基础上新增完整请求/解析配置（内置源同样返回，并可通过 PUT 修改）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `builtin` | bool | 是否内置源（顶层 `data` 同时返回 `builtin` 数量） |
+| `method` | `GET|POST` | 请求方式 |
+| `use_proxy` | bool | 抓取该源时是否经上游代理 |
+| `timeout` / `verify_tls` | int / bool | 请求超时（3-120 秒）/ 是否校验 TLS |
+| `headers` | object | 自定义请求头 |
+| `post_json` | object/null | POST JSON 请求体（可含 `{offset}` 占位） |
+| `urls` | string[] | 抓取地址（可含 `{page}` 分页占位，最多 30 个） |
+| `pages` / `page_start` / `page_size` | int | 分页展开数量/起始页/步长（POST offset 计算） |
+| `follow` | `{link_regex, prefix}`/null | 二次请求（先取列表页再取详情页，如小幻代理） |
+| `parser` | enum | `regex` / `json` / `json_embed` / `xpath` / `xpath_js` / `base64_regex` / `text` |
+| `regex` | string | regex/base64_regex/json_embed 的匹配正则（有捕获组时取前两组拼 ip:port） |
+| `json_path` / `json_ip_field` / `json_port_field` / `json_proxy_field` | string | JSON 解析路径与字段名 |
+| `xpath_rows` / `xpath_ip` / `xpath_port` | string | XPath 行与行内 IP/端口表达式 |
+| `default_port` | int | 源只提供 IP 时使用的固定端口（0=无） |
+| `encoding` / `concurrency` / `max_items` | string/int/int | 响应编码 / 单源 URL 并发(0=全局) / 单源保留上限(0=全局) |
+| `delay` | float | 抓取该源每个 URL 前的延迟秒数（0-10，小数），用于规避站点限流 |
+
+`PUT /admin/api/sources/<name>` 对**内置源同样生效**（仅 `name` 不可修改），用于在管理后台直接调整 URL/解析规则/请求头等。
+
+新增内置源恢复默认：
+
+```
+POST /admin/api/sources/<name>/reset
+→ 200 {"ok": true, "data": {"source": {...}}, "message": "已恢复默认配置"}
+（仅内置源可用；自定义源返回 400 not_builtin）
+```
+
+`DELETE` 内置源仍返回 400 `builtin_readonly`（请禁用或恢复默认）。
+
+### 10.2 手动任务命令扩展
+
+`POST /admin/api/actions/<command>` 的 command 扩展为：
+`fetch` | `check` | `source-check` | `region-backfill` | `anonymity-backfill`
+（均返回 `task_id`，用 `/admin/api/actions/status?task_id=` 轮询；调度器离线返回 503 `scheduler_offline`）
+
+### 10.3 实时配置新增分组
+
+配置接口自动返回以下新分组（结构与 §5.1 一致）：
+- `region`：REGION_PROVIDERS / REGION_TIMEOUT / REGION_CACHE_DAYS / REGION_BACKFILL_ENABLED / REGION_BACKFILL_INTERVAL / REGION_BACKFILL_BATCH
+- `anonymity`：ANONYMITY_URLS / ANONYMITY_TIMEOUT / ANONYMITY_RECHECK_DAYS / ANONYMITY_BACKFILL_ENABLED / ANONYMITY_BACKFILL_INTERVAL / ANONYMITY_BACKFILL_BATCH
+- `api`：API_PORTAL_* 门户配置 + `API_<接口>_ENABLED` 接口开关（GET/GETTXT/POP/POPTXT/ALL/ALLTXT/COUNT/STATS_ENDPOINT/DELETE/CLEARDB/REFRESH/VERSION/METRICS/HEALTH）
+
+### 10.4 根路径 API 门户与公共接口开关（公共 API）
+
+- `GET /`：浏览器访问（Accept 含 `text/html`）返回可视化 API 门户 HTML；API 客户端仍返回 JSON（`{"url": [...], "portal": "/api/portal", "version": "3.1.0"}`）。
+- `GET /docs` / `GET /api/docs`：固定返回可视化 API 门户。
+- `GET /api/portal`：门户元数据 JSON（标题/说明/实时状态/接口列表/分组/链接），受 `API_PORTAL_ENABLED` 与 `API_PORTAL_CUSTOM` 影响。
+- 公共接口开关：对应 `API_<接口>_ENABLED` 为 false 时，该接口返回 `403 {"code":"api_disabled","error":"接口 /xxx 已关闭，可在管理后台实时配置中开启"}`。
+- 查询参数 `type` 支持逗号分隔多选，例如 `/get/?type=http,socks5`、`/all/?type=socks4,socks5tohttps`。
+
+### 10.5 代理类型与匿名级别语义（v3.1 明确）
+
+| proxy_type | 含义 |
+| --- | --- |
+| `http` | HTTP 代理 → HTTP 网站 |
+| `httptohttps` | HTTP 代理 → HTTPS 网站（CONNECT） |
+| `https` | HTTPS/TLS 代理 → HTTPS 网站 |
+| `socks4` / `socks5` | SOCKS 代理 → HTTP 网站 |
+| `socks4tohttps` / `socks5tohttps` | SOCKS 代理 → HTTPS 网站 |
+
+`anonymous`：`0` 透明、`1` 匿名、`2` 高匿、`-1` 未知（历史“非HTTP代理”字符串已统一归一为 `-1`，由匿名回填任务逐步补齐）。

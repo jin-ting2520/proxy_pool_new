@@ -106,6 +106,16 @@
           </span>
           <span>运行日志</span>
         </a>
+        <a class="nav-item nav-external" id="nav-api-portal" href="/docs" target="_blank" rel="noopener" title="在新窗口打开 API 门户（可视化接口文档与在线试调）">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10.2 13.2a4.4 4.4 0 0 0 6.6.6l2-2a4.4 4.4 0 0 0-6.2-6.2l-1 1"/>
+              <path d="M13.8 10.8a4.4 4.4 0 0 0-6.6-.6l-2 2a4.4 4.4 0 0 0 6.2 6.2l1-1"/>
+            </svg>
+          </span>
+          <span>API 门户</span>
+          <span class="nav-ext" aria-hidden="true">↗</span>
+        </a>
       </nav>
       <div class="sidebar-foot">
         <span class="sidebar-version" id="sidebar-version">v--</span>
@@ -155,12 +165,18 @@
               <h2>概览</h2>
               <p class="page-sub">数据每 15 秒自动刷新 · <span id="dash-updated">--</span></p>
             </div>
-            <div class="range-switch" id="dash-range" role="group" aria-label="图表时间范围">
-              <button type="button" data-range="1h">1 小时</button>
-              <button type="button" data-range="6h">6 小时</button>
-              <button type="button" data-range="24h" class="active">24 小时</button>
-              <button type="button" data-range="7d">7 天</button>
-              <button type="button" data-range="30d">30 天</button>
+            <div class="dash-toolbar">
+              <div class="range-switch" id="dash-range" role="group" aria-label="图表时间范围">
+                <button type="button" data-range="1h">1 小时</button>
+                <button type="button" data-range="6h">6 小时</button>
+                <button type="button" data-range="24h" class="active">24 小时</button>
+                <button type="button" data-range="7d">7 天</button>
+                <button type="button" data-range="30d">30 天</button>
+              </div>
+              <div class="dash-ops" role="group" aria-label="批量回填操作">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-region-backfill" title="为缺少地区的代理批量补齐地区信息（由调度器执行，完成后 Toast 提示）">地区回填</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-anonymity-backfill" title="为匿名级别未知的代理批量回填匿名信息（由调度器执行，完成后 Toast 提示）">匿名回填</button>
+              </div>
             </div>
           </div>
 
@@ -247,6 +263,8 @@
                     <th>名称 / 标签</th>
                     <th>类型</th>
                     <th>分类</th>
+                    <th>解析方式</th>
+                    <th>URL 数</th>
                     <th>启用</th>
                     <th>最近检测</th>
                     <th>数量 / 有效</th>
@@ -300,7 +318,7 @@
                 <option value="2">高匿</option>
                 <option value="1">匿名</option>
                 <option value="0">透明</option>
-                <option value="-1">未知/非HTTP</option>
+                <option value="-1">未知</option>
               </select>
               <input class="input" type="text" id="proxy-region" placeholder="地区（模糊匹配）">
               <input class="input" type="search" id="proxy-q" placeholder="搜索 IP:端口">

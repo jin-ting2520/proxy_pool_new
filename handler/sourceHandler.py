@@ -2,20 +2,22 @@
 """
 -------------------------------------------------
    File Name：     sourceHandler
-   Author :        jingting
-   date：          2026/11/27
-   Description :   抓取源注册表（内置源 + 管理后台动态新增的自定义源）
+   Description :   抓取源注册表（v3.1：内置源全部配置化）
 
    存储结构（Redis）：
-       proxy_pool:sources             hash  name -> 自定义源 JSON
-       proxy_pool:source_overrides    hash  name -> 内置源覆盖项 JSON
-                                      （enabled/label/description/category/interval/priority）
+       proxy_pool:sources             hash  name -> 完整源配置 JSON（内置 + 自定义）
+       proxy_pool:sources:seed_version     内置源种子版本（用于升级时自动补充新内置源）
+       proxy_pool:source_overrides    hash  旧版内置源覆盖项（仅迁移用，迁移后保留兼容）
 
-   内置源的抓取逻辑固定在 fetcher/proxyFetcher.py；管理后台只允许修改启用状态、
-   展示信息与抓取间隔。自定义源由 fetcher/dynamicFetcher.py 按 URL + 解析规则抓取。
+   v3.1 变化：
+     - 内置源不再写死在代码里，而是由 fetcher/sourceMeta.py 的种子定义初始化到 Redis，
+       之后与自定义源完全一致：可在管理后台修改 URL、解析规则、请求头、启停等；
+       PUT 接口不再限制内置源字段（仅名称不可改），并提供「恢复默认」能力。
+     - 所有源统一由 fetcher/sourceFetcher.py 按配置抓取。
 -------------------------------------------------
    Change Activity:
                    2026/11/27: 新增
+                   2026/11/27: v3.1 内置源配置化 + 统一源配置模型 + 恢复默认
 -------------------------------------------------
 """
 
@@ -33,32 +35,70 @@ from fetcher.sourceMeta import (
     BUILTIN_INDEX,
     BUILTIN_SOURCES,
     DEFAULT_SOURCE_INTERVAL,
+    PARSER_TYPES,
+    REQUEST_METHODS,
     SOURCE_CATEGORIES,
+    SOURCE_SEED_VERSION,
 )
 
 logger = logging.getLogger(__name__)
 
 SOURCES_HASH = "proxy_pool:sources"
-OVERRIDES_HASH = "proxy_pool:source_overrides"
+SEED_VERSION_KEY = "proxy_pool:sources:seed_version"
+LEGACY_OVERRIDES_HASH = "proxy_pool:source_overrides"
 
 _NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{2,31}$")
 
-# 内网/本机地址判定（除非显式开启 SOURCE_ALLOW_PRIVATE_URL，否则禁止自定义源访问）
 _PRIVATE_HOSTNAMES = {"localhost", "localhost.localdomain", "ip6-localhost"}
-
-# 常见灾难性回溯（ReDoS）形态：无界量词的捕获组再被无界量词修饰，如 (a+)+、(.*)*
 _UNSAFE_REGEX_PATTERNS = [
+    # 内层含无界量词的捕获组再被无界量词修饰：(a+)+、(.*)*
     re.compile(r"\([^()]*(?:\*|\+)[^()]*\)\s*(?:[*+]|\{\d+,\})"),
+    # 含交替的捕获组被无界量词修饰：(a|a?)+、(a|ab)*
+    re.compile(r"\([^()]*\|[^()]*\)\s*(?:[*+]|\{\d+,\})"),
+    # 交替分支存在前缀包含且整体重复：(a|a?)+ 已覆盖；(a|ab)+ 同类风险
+    re.compile(r"\([^()]*\|[^()]*\)[+*]"),
 ]
 _MAX_REGEX_LENGTH = 500
-
-# 内置源允许被覆盖的字段
-BUILTIN_EDITABLE_FIELDS = {"enabled", "label", "description", "category", "interval", "priority"}
 
 # 缓存（跨进程修改靠 TTL 生效）
 _CACHE_TTL = 2.0
 _cache = {"ts": 0.0, "data": None}
 _cache_lock = threading.RLock()
+_seed_lock = threading.Lock()
+
+# 新建自定义源的默认请求/解析字段
+DEFAULT_REQUEST_FIELDS = {
+    "method": "GET",
+    "use_proxy": False,
+    "timeout": 15,
+    "verify_tls": False,
+    "headers": {},
+    "post_json": None,
+    "delay": 0,
+}
+DEFAULT_PARSE_FIELDS = {
+    "urls": [],
+    "pages": 1,
+    "page_start": 1,
+    "page_size": 0,
+    "follow": None,
+    "parser": "regex",
+    "regex": "",
+    "json_path": "",
+    "json_ip_field": "ip",
+    "json_port_field": "port",
+    "json_proxy_field": "",
+    "xpath_rows": "",
+    "xpath_ip": "",
+    "xpath_port": "",
+    "default_port": 0,
+    "encoding": "",
+    "concurrency": 0,
+    "max_items": 0,
+}
+EDITABLE_FIELDS = set(DEFAULT_REQUEST_FIELDS) | set(DEFAULT_PARSE_FIELDS) | {
+    "label", "category", "description", "enabled", "interval", "priority",
+}
 
 
 class SourceError(ValueError):
@@ -76,7 +116,7 @@ def _now():
 
 
 def _is_private_url(url):
-    """判断 URL 是否指向内网/本机地址（SSRF 防护，域名仅做常见本机名判断）。"""
+    """判断 URL 是否指向内网/本机地址（SSRF 防护）。"""
     try:
         hostname = (urlparse(url).hostname or "").strip().lower()
     except Exception:
@@ -101,32 +141,135 @@ def _private_url_allowed():
         return False
 
 
-def _default_builtin_record(meta):
-    return {
-        "name": meta["name"],
-        "label": meta.get("label", meta["name"]),
+def _seed_record(seed):
+    """把种子定义转换成完整源记录。"""
+    record = dict(DEFAULT_REQUEST_FIELDS)
+    record.update(DEFAULT_PARSE_FIELDS)
+    record.update(seed)
+    record.setdefault("label", record.get("name", ""))
+    record.setdefault("category", "其他")
+    record.setdefault("description", "")
+    record.setdefault("enabled", True)
+    record.setdefault("interval", DEFAULT_SOURCE_INTERVAL)
+    record.setdefault("priority", 0)
+    record.update({
         "type": "builtin",
-        "enabled": True,
-        "category": meta.get("category", "其他"),
-        "description": meta.get("description", ""),
-        "urls": [],
-        "parser": "builtin",
-        "regex": "",
-        "json_path": "",
-        "headers": {},
-        "use_proxy": False,
-        "interval": DEFAULT_SOURCE_INTERVAL,
-        "priority": 0,
+        "builtin": True,
+        "seed_version": SOURCE_SEED_VERSION,
         "created_at": "",
         "updated_at": "",
-    }
+        "updated_by": "",
+    })
+    return record
+
+
+def _normalize_record(record, builtin=False):
+    """补齐旧版本记录缺失的请求/解析字段（兼容旧自定义源）。"""
+    normalized = dict(DEFAULT_REQUEST_FIELDS)
+    normalized.update(DEFAULT_PARSE_FIELDS)
+    normalized.update(record or {})
+    normalized["builtin"] = bool(record.get("builtin", builtin))
+    normalized["type"] = "builtin" if normalized["builtin"] else "custom"
+    normalized.setdefault("name", "")
+    normalized.setdefault("label", normalized["name"])
+    normalized.setdefault("category", "其他")
+    normalized.setdefault("description", "")
+    normalized.setdefault("enabled", True)
+    normalized.setdefault("interval", DEFAULT_SOURCE_INTERVAL)
+    normalized.setdefault("priority", 0)
+    normalized.setdefault("created_at", "")
+    normalized.setdefault("updated_at", "")
+    normalized.setdefault("updated_by", "")
+    # 旧版自定义源没有 method/timeout 等字段，默认值已由上面补齐
+    if normalized.get("parser") not in PARSER_TYPES:
+        normalized["parser"] = "regex"
+    if str(normalized.get("method") or "GET").upper() not in REQUEST_METHODS:
+        normalized["method"] = "GET"
+    return normalized
 
 
 class SourceHandler(object):
-    """抓取源 CRUD 与查询"""
+    """抓取源 CRUD 与查询（内置源与自定义源统一管理）"""
 
     def __init__(self):
         self.store = get_store()
+        self._ensure_seeded()
+
+    # ------------------------------------------------------------------ #
+    # 内置源种子初始化 / 迁移
+    # ------------------------------------------------------------------ #
+    def _ensure_seeded(self):
+        if not self.available:
+            return
+        try:
+            if self.store.get(SEED_VERSION_KEY) == SOURCE_SEED_VERSION:
+                return
+        except Exception:
+            return
+        with _seed_lock:
+            try:
+                current = self.store.get(SEED_VERSION_KEY)
+                if current == SOURCE_SEED_VERSION:
+                    return
+                existing = self.store.hgetall_json(SOURCES_HASH) or {}
+                legacy_overrides = {}
+                try:
+                    legacy_overrides = self.store.hgetall_json(LEGACY_OVERRIDES_HASH) or {}
+                except Exception:
+                    legacy_overrides = {}
+                for seed in BUILTIN_SOURCES:
+                    name = seed["name"]
+                    record = _seed_record(seed)
+                    if name in existing and isinstance(existing[name], dict):
+                        current = existing[name]
+                        user_edited = bool(current.get("updated_by"))
+                        if user_edited:
+                            # 用户改过的源：保留用户配置，仅补全新增字段与种子版本
+                            merged = dict(record)
+                            merged.update(current)
+                            merged["builtin"] = True
+                            merged["type"] = "builtin"
+                            merged["seed_version"] = SOURCE_SEED_VERSION
+                            record = merged
+                    else:
+                        override = legacy_overrides.get(name)
+                        if isinstance(override, dict):
+                            for field in ("enabled", "label", "description", "category",
+                                          "interval", "priority"):
+                                if field in override:
+                                    record[field] = override[field]
+                            record["updated_at"] = override.get("updated_at", "") or ""
+                            record["updated_by"] = override.get("updated_by", "") or ""
+                    self.store.hset_json(SOURCES_HASH, name, record)
+                # 清理新版本中已下线/改名的内置源（仅影响旧的 builtin 记录，自定义源不受影响）
+                removed_names = []
+                for old_name, old_record in (existing or {}).items():
+                    if old_name in BUILTIN_INDEX:
+                        continue
+                    if not isinstance(old_record, dict):
+                        continue
+                    if old_record.get("builtin") or old_record.get("type") == "builtin":
+                        removed_names.append(old_name)
+                for old_name in removed_names:
+                    try:
+                        self.store.hdel(SOURCES_HASH, old_name)
+                        logger.info("已移除下线内置抓取源: %s", old_name)
+                    except Exception:
+                        pass
+                if removed_names:
+                    try:
+                        from helper.stats import Stats
+                        stats = Stats()
+                        for old_name in removed_names:
+                            stats.remove_source_stat(old_name)
+                    except Exception:
+                        pass
+                self.store.set(SEED_VERSION_KEY, SOURCE_SEED_VERSION)
+                self._invalidate_cache()
+                logger.info("内置抓取源种子已初始化/升级: version=%s total=%s",
+                            SOURCE_SEED_VERSION, len(BUILTIN_SOURCES))
+            except Exception as exc:
+                logger.warning("初始化内置抓取源种子失败: %s", exc)
 
     # ------------------------------------------------------------------ #
     # 基础读取
@@ -135,61 +278,34 @@ class SourceHandler(object):
     def available(self):
         return self.store.available
 
-    def _load_custom(self):
+    def _load_all(self):
         try:
-            return self.store.hgetall_json(SOURCES_HASH) or {}
+            records = self.store.hgetall_json(SOURCES_HASH) or {}
         except Exception as exc:
-            logger.warning("读取自定义抓取源失败: %s", exc)
-            return {}
-
-    def _load_overrides(self):
-        try:
-            return self.store.hgetall_json(OVERRIDES_HASH) or {}
-        except Exception as exc:
-            logger.warning("读取内置抓取源覆盖配置失败: %s", exc)
-            return {}
-
-    def _all_records(self):
-        custom = self._load_custom()
-        overrides = self._load_overrides()
-        records = []
-        for meta in BUILTIN_SOURCES:
-            record = _default_builtin_record(meta)
-            override = overrides.get(meta["name"])
-            if isinstance(override, dict):
-                for field in BUILTIN_EDITABLE_FIELDS:
-                    if field in override:
-                        record[field] = override[field]
-                record["updated_at"] = override.get("updated_at", "") or ""
-                record["updated_by"] = override.get("updated_by", "") or ""
-            if meta["name"] in custom:  # 自定义源不允许占用内置名，容错时忽略
+            logger.warning("读取抓取源失败: %s", exc)
+            return []
+        result = []
+        seed_order = {name: index for index, name in enumerate(BUILTIN_INDEX)}
+        for name, record in records.items():
+            if not isinstance(record, dict):
                 continue
-            records.append(record)
-        custom_records = [record for record in custom.values() if isinstance(record, dict)]
-        custom_records.sort(key=lambda item: (item.get("created_at") or "", item.get("name") or ""))
-        for record in custom_records:
-            record.setdefault("type", "custom")
-            record.setdefault("enabled", True)
-            record.setdefault("interval", DEFAULT_SOURCE_INTERVAL)
-            record.setdefault("priority", 0)
-            record.setdefault("urls", [])
-            record.setdefault("headers", {})
-            record.setdefault("use_proxy", False)
-            record.setdefault("category", "其他")
-            record.setdefault("label", record.get("name", ""))
-            record.setdefault("description", "")
-            record.setdefault("parser", "regex")
-            record.setdefault("regex", "")
-            record.setdefault("json_path", "")
-            records.append(record)
-        return records
+            item = _normalize_record(record, builtin=(name in BUILTIN_INDEX))
+            item["name"] = name
+            result.append(item)
+        result.sort(key=lambda item: (
+            0 if item["builtin"] else 1,
+            seed_order.get(item["name"], 999),
+            item.get("created_at") or "",
+            item["name"],
+        ))
+        return result
 
     def _cached_records(self):
         now = time.time()
         with _cache_lock:
             if _cache["data"] is not None and now - _cache["ts"] < _CACHE_TTL:
                 return _cache["data"]
-        records = self._all_records()
+        records = self._load_all()
         with _cache_lock:
             _cache["data"] = records
             _cache["ts"] = time.time()
@@ -215,7 +331,7 @@ class SourceHandler(object):
         for record in self._cached_records():
             if not record.get("enabled", True):
                 continue
-            if record.get("type") == "custom" and not record.get("urls"):
+            if not record.get("urls"):
                 continue
             names.append(record["name"])
         return names
@@ -224,10 +340,7 @@ class SourceHandler(object):
         return list(BUILTIN_INDEX.keys())
 
     def source_type(self, name):
-        if name in BUILTIN_INDEX:
-            return "builtin"
-        record = self._load_custom().get(name)
-        return "custom" if isinstance(record, dict) else None
+        return "builtin" if name in BUILTIN_INDEX else "custom"
 
     def get_source(self, name):
         for record in self._cached_records():
@@ -267,7 +380,8 @@ class SourceHandler(object):
         return {
             "total": len(sources),
             "enabled": sum(1 for record in sources if record.get("enabled")),
-            "custom": sum(1 for record in sources if record.get("type") == "custom"),
+            "builtin": sum(1 for record in sources if record.get("builtin")),
+            "custom": sum(1 for record in sources if not record.get("builtin")),
             "ok": sum(1 for stat in stats if stat["status"] == "ok"),
             "degraded": sum(1 for stat in stats if stat["status"] == "degraded"),
             "fail": sum(1 for stat in stats if stat["status"] == "fail"),
@@ -279,31 +393,20 @@ class SourceHandler(object):
     # 抓取逻辑解析
     # ------------------------------------------------------------------ #
     def resolve_fetcher(self, name):
-        """
-        返回该源的抓取可调用对象（调用后返回 ip:port 生成器）。
-        :raises SourceError: 源不存在或抓取方法缺失
-        """
+        """返回该源的抓取可调用对象（调用后返回 ip:port 生成器）。"""
         record = self.get_source(name)
         if not record:
             raise SourceError("抓取源不存在: %s" % name, code="source_not_found")
-        if record.get("type") == "builtin":
-            try:
-                from fetcher.proxyFetcher import ProxyFetcher
-            except Exception as exc:  # 依赖缺失时明确报错
-                raise SourceError("加载内置抓取器失败: %s" % exc, code="fetcher_unavailable")
-            func = getattr(ProxyFetcher, name, None)
-            if not callable(func):
-                raise SourceError("内置抓取方法不存在: %s" % name, code="fetcher_missing")
-            return func
-        from fetcher.dynamicFetcher import fetch_custom_source
-        return lambda: fetch_custom_source(record)
+        if not record.get("urls"):
+            raise SourceError("抓取源未配置 URL: %s" % name, code="source_missing_urls")
+        from fetcher.sourceFetcher import fetch_source
+        return lambda: fetch_source(record)
 
     # ------------------------------------------------------------------ #
     # 校验
     # ------------------------------------------------------------------ #
     @staticmethod
     def _validate_regex(regex):
-        """校验自定义解析正则：可编译、长度受限、拒绝常见 ReDoS 形态。"""
         if len(regex) > _MAX_REGEX_LENGTH:
             raise SourceError("正则表达式不能超过 %s 个字符" % _MAX_REGEX_LENGTH, field="regex")
         for pattern in _UNSAFE_REGEX_PATTERNS:
@@ -314,14 +417,11 @@ class SourceHandler(object):
         except re.error as exc:
             raise SourceError("正则表达式不合法: %s" % exc, field="regex")
 
-    @staticmethod
-    def _validate_common(payload, partial=False, check_url_security=True):
-        """校验自定义源字段，返回规整后的 dict。
-
-        :param check_url_security: 更新已有源时，未修改的 URL 不需要重新做私网校验，
-                                   避免开关关闭后已有源被“锁死”无法禁用/编辑。
-        """
+    @classmethod
+    def _validate_fields(cls, payload, partial=False, check_url_security=True):
+        """校验源配置字段，返回规整后的 dict。"""
         cleaned = {}
+        # ---- 展示 / 开关 ----
         if "label" in payload:
             label = str(payload.get("label") or "").strip()
             if not label:
@@ -331,8 +431,8 @@ class SourceHandler(object):
             cleaned["label"] = label
         if "description" in payload:
             description = str(payload.get("description") or "").strip()
-            if len(description) > 256:
-                raise SourceError("描述不能超过 256 个字符", field="description")
+            if len(description) > 512:
+                raise SourceError("描述不能超过 512 个字符", field="description")
             cleaned["description"] = description
         if "category" in payload:
             category = str(payload.get("category") or "其他").strip()
@@ -340,15 +440,9 @@ class SourceHandler(object):
                 raise SourceError("分类只能是: %s" % "/".join(SOURCE_CATEGORIES), field="category")
             cleaned["category"] = category
         if "enabled" in payload:
-            enabled = payload.get("enabled")
-            if not isinstance(enabled, bool):
+            if not isinstance(payload.get("enabled"), bool):
                 raise SourceError("enabled 必须是布尔值", field="enabled")
-            cleaned["enabled"] = enabled
-        if "use_proxy" in payload:
-            use_proxy = payload.get("use_proxy")
-            if not isinstance(use_proxy, bool):
-                raise SourceError("use_proxy 必须是布尔值", field="use_proxy")
-            cleaned["use_proxy"] = use_proxy
+            cleaned["enabled"] = payload["enabled"]
         if "interval" in payload:
             try:
                 interval = int(payload.get("interval") or 0)
@@ -365,6 +459,37 @@ class SourceHandler(object):
             if priority < -100 or priority > 100:
                 raise SourceError("priority 必须在 -100 到 100 之间", field="priority")
             cleaned["priority"] = priority
+
+        # ---- 请求 ----
+        if "method" in payload:
+            method = str(payload.get("method") or "GET").upper()
+            if method not in REQUEST_METHODS:
+                raise SourceError("请求方式只能是 GET 或 POST", field="method")
+            cleaned["method"] = method
+        if "use_proxy" in payload:
+            if not isinstance(payload.get("use_proxy"), bool):
+                raise SourceError("use_proxy 必须是布尔值", field="use_proxy")
+            cleaned["use_proxy"] = payload["use_proxy"]
+        if "timeout" in payload:
+            try:
+                timeout = int(payload.get("timeout") or 15)
+            except (TypeError, ValueError):
+                raise SourceError("timeout 必须是整数", field="timeout")
+            if timeout < 3 or timeout > 120:
+                raise SourceError("timeout 必须在 3-120 秒之间", field="timeout")
+            cleaned["timeout"] = timeout
+        if "verify_tls" in payload:
+            if not isinstance(payload.get("verify_tls"), bool):
+                raise SourceError("verify_tls 必须是布尔值", field="verify_tls")
+            cleaned["verify_tls"] = payload["verify_tls"]
+        if "delay" in payload:
+            try:
+                delay = float(payload.get("delay") or 0)
+            except (TypeError, ValueError):
+                raise SourceError("delay 必须是数字", field="delay")
+            if delay < 0 or delay > 10:
+                raise SourceError("delay 必须在 0-10 秒之间", field="delay")
+            cleaned["delay"] = round(delay, 2)
         if "headers" in payload:
             headers = payload.get("headers") or {}
             if isinstance(headers, str):
@@ -384,16 +509,34 @@ class SourceHandler(object):
                     raise SourceError("headers 不允许包含换行/空字符（防止请求头注入）", field="headers")
                 normalized[key.strip()] = value
             cleaned["headers"] = normalized
+        if "post_json" in payload:
+            post_json = payload.get("post_json")
+            if post_json in (None, "", {}):
+                cleaned["post_json"] = None
+            elif isinstance(post_json, str):
+                try:
+                    post_json = json.loads(post_json)
+                except (TypeError, ValueError):
+                    raise SourceError("post_json 必须是合法 JSON 对象", field="post_json")
+                if not isinstance(post_json, dict):
+                    raise SourceError("post_json 必须是 JSON 对象", field="post_json")
+                cleaned["post_json"] = post_json
+            elif isinstance(post_json, dict):
+                cleaned["post_json"] = post_json
+            else:
+                raise SourceError("post_json 必须是 JSON 对象", field="post_json")
+
+        # ---- URL / 分页 ----
         if "urls" in payload:
             urls = payload.get("urls") or []
             if isinstance(urls, str):
-                urls = [line.strip() for line in urls.replace("，", ",").splitlines() if line.strip()]
+                urls = [line.strip() for line in urls.splitlines() if line.strip()]
             if not isinstance(urls, list) or not urls:
                 raise SourceError("至少需要一个抓取链接", field="urls")
-            if len(urls) > 20:
-                raise SourceError("抓取链接不能超过 20 个", field="urls")
-            normalized_urls = []
+            if len(urls) > 30:
+                raise SourceError("抓取链接不能超过 30 个", field="urls")
             allow_private = _private_url_allowed()
+            normalized_urls = []
             for url in urls:
                 url = str(url).strip()
                 if not url:
@@ -408,23 +551,102 @@ class SourceHandler(object):
             if not normalized_urls:
                 raise SourceError("至少需要一个抓取链接", field="urls")
             cleaned["urls"] = normalized_urls
+        if "pages" in payload:
+            try:
+                pages = int(payload.get("pages") or 1)
+            except (TypeError, ValueError):
+                raise SourceError("pages 必须是整数", field="pages")
+            if pages < 1 or pages > 50:
+                raise SourceError("pages 必须在 1-50 之间", field="pages")
+            cleaned["pages"] = pages
+        if "page_start" in payload:
+            try:
+                page_start = int(payload.get("page_start") or 0)
+            except (TypeError, ValueError):
+                raise SourceError("page_start 必须是整数", field="page_start")
+            if page_start < 0 or page_start > 1000:
+                raise SourceError("page_start 必须在 0-1000 之间", field="page_start")
+            cleaned["page_start"] = page_start
+        if "page_size" in payload:
+            try:
+                page_size = int(payload.get("page_size") or 0)
+            except (TypeError, ValueError):
+                raise SourceError("page_size 必须是整数", field="page_size")
+            if page_size < 0 or page_size > 1000:
+                raise SourceError("page_size 必须在 0-1000 之间", field="page_size")
+            cleaned["page_size"] = page_size
+        if "follow" in payload:
+            follow = payload.get("follow")
+            if follow in (None, "", {}):
+                cleaned["follow"] = None
+            elif isinstance(follow, str):
+                try:
+                    follow = json.loads(follow)
+                except (TypeError, ValueError):
+                    raise SourceError("follow 必须是 JSON 对象", field="follow")
+                cleaned["follow"] = follow
+            elif isinstance(follow, dict):
+                if not follow.get("link_regex"):
+                    raise SourceError("follow.link_regex 不能为空", field="follow")
+                try:
+                    cls._validate_regex(str(follow["link_regex"]))
+                except SourceError as exc:
+                    raise SourceError("follow.link_regex %s" % exc.message, field="follow")
+                cleaned["follow"] = {
+                    "link_regex": str(follow["link_regex"]),
+                    "prefix": str(follow.get("prefix") or ""),
+                }
+            else:
+                raise SourceError("follow 必须是 JSON 对象", field="follow")
+
+        # ---- 解析规则 ----
         if "parser" in payload:
-            parser = str(payload.get("parser") or "regex").strip().lower()
-            if parser not in ("regex", "json"):
-                raise SourceError("解析方式只能是 regex 或 json", field="parser")
+            parser = str(payload.get("parser") or "regex").lower()
+            if parser not in PARSER_TYPES:
+                raise SourceError("解析方式只能是: %s" % "/".join(PARSER_TYPES), field="parser")
             cleaned["parser"] = parser
         if "regex" in payload:
             regex = str(payload.get("regex") or "")
             if regex:
-                SourceHandler._validate_regex(regex)
+                cls._validate_regex(regex)
             cleaned["regex"] = regex
-        if "json_path" in payload:
-            cleaned["json_path"] = str(payload.get("json_path") or "").strip()
+        for field in ("json_path", "json_ip_field", "json_port_field", "json_proxy_field",
+                      "xpath_rows", "xpath_ip", "xpath_port", "encoding"):
+            if field in payload:
+                value = payload.get(field)
+                text = "" if value is None else str(value).strip()
+                if len(text) > 500:
+                    raise SourceError("%s 过长" % field, field=field)
+                cleaned[field] = text
+        if "default_port" in payload:
+            try:
+                default_port = int(payload.get("default_port") or 0)
+            except (TypeError, ValueError):
+                raise SourceError("default_port 必须是整数", field="default_port")
+            if default_port < 0 or default_port > 65535:
+                raise SourceError("default_port 必须在 0-65535 之间", field="default_port")
+            cleaned["default_port"] = default_port
+        for field, maximum in (("concurrency", 20), ("max_items", 1000000)):
+            if field in payload:
+                try:
+                    value = int(payload.get(field) or 0)
+                except (TypeError, ValueError):
+                    raise SourceError("%s 必须是整数" % field, field=field)
+                if value < 0 or value > maximum:
+                    raise SourceError("%s 必须在 0-%s 之间" % (field, maximum), field=field)
+                cleaned[field] = value
+
         if not partial:
             if not cleaned.get("urls"):
                 raise SourceError("至少需要一个抓取链接", field="urls")
-            if cleaned.get("parser", "regex") == "regex" and not cleaned.get("regex"):
+            parser = cleaned.get("parser", "regex")
+            if parser == "regex" and not cleaned.get("regex"):
                 raise SourceError("正则解析必须填写正则表达式", field="regex")
+            if parser in ("xpath", "xpath_js"):
+                if not cleaned.get("xpath_rows") or not cleaned.get("xpath_ip"):
+                    raise SourceError("XPath 解析必须填写 xpath_rows 与 xpath_ip", field="xpath_rows")
+            if parser == "json_embed" and not cleaned.get("regex"):
+                raise SourceError("json_embed 解析必须填写用于提取 JSON 的正则", field="regex")
         return cleaned
 
     @classmethod
@@ -445,96 +667,92 @@ class SourceHandler(object):
         if not isinstance(payload, dict):
             raise SourceError("请求体必须是 JSON 对象")
         name = self._validate_name(payload.get("name"))
-        cleaned = self._validate_common(payload)
-        existing = self._load_custom()
+        cleaned = self._validate_fields(payload)
+        existing = self.store.hgetall_json(SOURCES_HASH) or {}
         if name in existing:
             raise SourceError("抓取源已存在: %s" % name, field="name", code="source_exists")
         now = _now()
-        record = {
+        record = dict(DEFAULT_REQUEST_FIELDS)
+        record.update(DEFAULT_PARSE_FIELDS)
+        record.update(cleaned)
+        record.update({
             "name": name,
-            "label": cleaned.get("label") or name,
             "type": "custom",
+            "builtin": False,
+            "seed_version": "",
             "enabled": cleaned.get("enabled", True),
-            "category": cleaned.get("category", "其他"),
-            "description": cleaned.get("description", ""),
-            "urls": cleaned.get("urls", []),
-            "parser": cleaned.get("parser", "regex"),
-            "regex": cleaned.get("regex", ""),
-            "json_path": cleaned.get("json_path", ""),
-            "headers": cleaned.get("headers", {}),
-            "use_proxy": cleaned.get("use_proxy", False),
-            "interval": cleaned.get("interval", DEFAULT_SOURCE_INTERVAL),
-            "priority": cleaned.get("priority", 0),
+            "label": cleaned.get("label") or name,
             "created_at": now,
             "updated_at": now,
             "updated_by": str(updated_by or "api"),
-        }
+        })
         try:
             self.store.hset_json(SOURCES_HASH, name, record)
         except Exception as exc:
             raise SourceError("保存抓取源失败: %s" % exc, code="storage_error")
         self._invalidate_cache()
         logger.info("新增自定义抓取源 %s by=%s", name, updated_by)
-        return record
+        return _normalize_record(record)
 
     def update_source(self, name, payload, updated_by="api"):
         if not isinstance(payload, dict):
             raise SourceError("请求体必须是 JSON 对象")
-        source_type = self.source_type(name)
-        if source_type is None:
+        if not self.available:
+            raise SourceError("数据库不支持运行期抓取源管理（需要 Redis）", code="unsupported")
+        record = self.get_source(name)
+        if not record:
             raise SourceError("抓取源不存在: %s" % name, code="source_not_found")
-        if source_type == "builtin":
-            illegal = [field for field in payload.keys() if field not in BUILTIN_EDITABLE_FIELDS]
-            if illegal:
-                raise SourceError(
-                    "内置抓取源的抓取逻辑由代码定义，仅可修改启用状态与展示信息（不允许修改: %s）"
-                    % ", ".join(sorted(illegal)),
-                    field=illegal[0],
-                    code="builtin_readonly",
-                )
-            cleaned = self._validate_common({k: payload[k] for k in payload if k in BUILTIN_EDITABLE_FIELDS},
-                                            partial=True)
-            overrides = self._load_overrides()
-            record = overrides.get(name) if isinstance(overrides.get(name), dict) else {}
-            record.update(cleaned)
-            record["updated_at"] = _now()
-            record["updated_by"] = str(updated_by or "api")
-            try:
-                self.store.hset_json(OVERRIDES_HASH, name, record)
-            except Exception as exc:
-                raise SourceError("保存抓取源失败: %s" % exc, code="storage_error")
-            self._invalidate_cache()
-            logger.info("更新内置抓取源 %s by=%s: %s", name, updated_by, list(cleaned.keys()))
-            return self.get_source(name)
-
-        cleaned = self._validate_common(payload, partial=True)
-        custom = self._load_custom()
-        record = custom.get(name)
-        if not isinstance(record, dict):
-            raise SourceError("抓取源不存在: %s" % name, code="source_not_found")
-        record.update(cleaned)
-        record["name"] = name
-        record["type"] = "custom"
-        record["updated_at"] = _now()
-        record["updated_by"] = str(updated_by or "api")
-        # 整体校验（更新后仍须满足必填规则）；URL 未变化时跳过私网校验，避免开关切换后已有源被锁死
-        merged = self._validate_common({
-            "urls": record.get("urls") or [],
-            "parser": record.get("parser") or "regex",
-            "regex": record.get("regex") or "",
-        }, check_url_security=False)
-        record.update(merged)
+        if "name" in payload and str(payload.get("name")) != name:
+            raise SourceError("抓取源名称不可修改", field="name", code="name_immutable")
+        # 未显式修改 URL 时跳过私网校验，避免开关切换后已有源被锁死
+        url_security = "urls" in payload
+        cleaned = self._validate_fields(payload, partial=True, check_url_security=url_security)
+        merged = dict(record)
+        merged.update(cleaned)
+        # 更新后整体校验必填规则（URL/解析器）
+        validate_payload = {
+            "urls": merged.get("urls") or [],
+            "parser": merged.get("parser") or "regex",
+            "regex": merged.get("regex") or "",
+            "xpath_rows": merged.get("xpath_rows") or "",
+            "xpath_ip": merged.get("xpath_ip") or "",
+        }
+        merged_cleaned = self._validate_fields(validate_payload, partial=False,
+                                              check_url_security=False)
+        merged.update(merged_cleaned)
+        merged["name"] = name
+        merged["type"] = record.get("type", "custom")
+        merged["builtin"] = bool(record.get("builtin"))
+        merged["updated_at"] = _now()
+        merged["updated_by"] = str(updated_by or "api")
         try:
-            self.store.hset_json(SOURCES_HASH, name, record)
+            self.store.hset_json(SOURCES_HASH, name, merged)
         except Exception as exc:
             raise SourceError("保存抓取源失败: %s" % exc, code="storage_error")
         self._invalidate_cache()
-        logger.info("更新自定义抓取源 %s by=%s", name, updated_by)
-        return record
+        logger.info("更新抓取源 %s by=%s fields=%s", name, updated_by, sorted(cleaned.keys()))
+        return _normalize_record(merged)
+
+    def reset_source(self, name, updated_by="api"):
+        """把内置源恢复为默认种子定义（自定义源不支持）。"""
+        if name not in BUILTIN_INDEX:
+            raise SourceError("仅内置抓取源支持恢复默认配置", code="not_builtin")
+        if not self.available:
+            raise SourceError("数据库不支持运行期抓取源管理（需要 Redis）", code="unsupported")
+        record = _seed_record(BUILTIN_INDEX[name])
+        record["updated_at"] = _now()
+        record["updated_by"] = str(updated_by or "api")
+        try:
+            self.store.hset_json(SOURCES_HASH, name, record)
+        except Exception as exc:
+            raise SourceError("恢复默认配置失败: %s" % exc, code="storage_error")
+        self._invalidate_cache()
+        logger.info("恢复内置抓取源默认配置 %s by=%s", name, updated_by)
+        return _normalize_record(record)
 
     def delete_source(self, name):
-        if self.source_type(name) == "builtin":
-            raise SourceError("内置抓取源不可删除，如不需要请在管理后台禁用", code="builtin_readonly")
+        if name in BUILTIN_INDEX:
+            raise SourceError("内置抓取源不可删除，可禁用或恢复默认配置", code="builtin_readonly")
         if not self.available:
             raise SourceError("数据库不支持运行期抓取源管理（需要 Redis）", code="unsupported")
         try:
@@ -556,20 +774,9 @@ class SourceHandler(object):
         return self.update_source(name, {"enabled": bool(enabled)}, updated_by="system")
 
     # ------------------------------------------------------------------ #
-    # 内置源兜底扫描（用于发现未登记元数据的新方法）
+    # 自检
     # ------------------------------------------------------------------ #
     @staticmethod
     def discover_builtin_methods():
-        """返回 ProxyFetcher 中新增但未登记元数据的方法名（仅日志/自检用）。"""
-        try:
-            from fetcher.proxyFetcher import ProxyFetcher
-        except Exception:
-            return []
-        found = []
-        for attr in dir(ProxyFetcher):
-            if attr.startswith("__"):
-                continue
-            value = getattr(ProxyFetcher, attr)
-            if callable(value) and attr not in BUILTIN_INDEX:
-                found.append(attr)
-        return found
+        """返回种子定义中缺少 URL 的内置源名称（启动自检用）。"""
+        return [seed["name"] for seed in BUILTIN_SOURCES if not seed.get("urls")]

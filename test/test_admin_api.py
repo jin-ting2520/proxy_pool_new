@@ -25,6 +25,7 @@ support.configure_env()
 
 import api.adminApi as admin_api  # noqa: E402
 from api.proxyApi import app  # noqa: E402
+from fetcher.sourceMeta import BUILTIN_SOURCES  # noqa: E402
 from handler.adminAuth import AdminAuth  # noqa: E402
 from handler.configHandler import ConfigHandler  # noqa: E402
 from handler.sourceHandler import SourceHandler  # noqa: E402
@@ -33,6 +34,8 @@ from helper.stats import Stats  # noqa: E402
 
 app.config["TESTING"] = True
 
+APP_VERSION = support.current_version()
+BUILTIN_COUNT = len(BUILTIN_SOURCES)
 TIME_RE = r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$"
 PROTECTED_GET_ENDPOINTS = [
     "/admin/api/overview",
@@ -47,7 +50,8 @@ PROTECTED_GET_ENDPOINTS = [
     "/admin/api/sources/history",
     "/admin/api/health",
 ]
-PROXIED_ITEM_FIELDS = ["proxy", "proxy_type", "region", "anonymous", "source",
+PROXIED_ITEM_FIELDS = ["proxy", "proxy_type", "region", "region_time",
+                       "anonymous", "anonymous_time", "source",
                        "fail_count", "check_count", "last_status", "last_time"]
 
 
@@ -132,7 +136,7 @@ class AuthTest(AdminApiTestBase):
         self.assertTrue(session["data"]["authenticated"])
         self.assertEqual(session["data"]["username"], "admin")
         self.assertEqual(session["data"]["csrf"], csrf)
-        self.assertEqual(session["data"]["version"], "3.0.0")
+        self.assertEqual(session["data"]["version"], APP_VERSION)
         self.assertIsInstance(session["data"]["expires_in"], int)
 
     def test_session_anonymous(self):
@@ -268,7 +272,7 @@ class OverviewTest(AdminApiTestBase):
         for field in ("version", "now", "pool", "sources", "scheduler", "server",
                       "redis", "system", "api", "fetch", "check", "source_check"):
             self.assertIn(field, data)
-        self.assertEqual(data["version"], "3.0.0")
+        self.assertEqual(data["version"], APP_VERSION)
         self.assertRegex(data["now"], TIME_RE)
         for field in ("total", "fetched_total", "alive_rate", "types",
                       "anonymous", "regions", "updated_at"):
@@ -286,6 +290,8 @@ class OverviewTest(AdminApiTestBase):
         self.assertIn("last_run", data["check"])
         self.assertIn("running", data["source_check"])
         self.assertIn("sources", data)
+        self.assertEqual(data["sources"]["total"], BUILTIN_COUNT)
+        self.assertEqual(data["sources"]["builtin"], BUILTIN_COUNT)
 
     def test_overview_reflects_pool_and_stats(self):
         self.seed_proxy("1.2.3.4:8080", proxy_type=["http", "httptohttps"],
@@ -337,11 +343,12 @@ class ChartsTest(AdminApiTestBase):
                                 "sources": {"srcA": 10}, "trigger": "manual"})
         stats.record_check_run({"epoch": now - 40, "checked": 2, "alive": 2,
                                 "removed": 0, "duration_ms": 1000})
+        self.builtin_name = BUILTIN_SOURCES[0]["name"]
         for status in ("ok", "degraded", "fail"):
-            stats.record_source_check("freeProxy01", {
+            stats.record_source_check(self.builtin_name, {
                 "status": status, "count": 10, "valid": 5, "duration_ms": 100,
                 "samples": ["1.2.3.4:80"], "checked_at": "2026-11-27 17:00:00",
-                "epoch": now - 20, "trigger": "manual", "label": "站大爷",
+                "epoch": now - 20, "trigger": "manual", "label": "测试源",
             })
         with stats._api_lock:
             stats._api_buf = stats._empty_api_buffer()
@@ -407,15 +414,15 @@ class ChartsTest(AdminApiTestBase):
         self.assertEqual(data["source_yield"][0]["alive"], 2)
         self.assertEqual(data["source_yield"][0]["rate"], 20.0)
         source = [item for item in data["source_status"]
-                  if item["name"] == "freeProxy01"][0]
+                  if item["name"] == self.builtin_name][0]
         self.assertEqual(source["status"], "fail")
         self.assertEqual(source["check_count"] if "check_count" in source else 3, 3)
         self.assertEqual(sum(data["api_trend"]["requests"]), 2)
         self.assertEqual(sum(data["api_trend"]["errors"]), 1)
         self.assertEqual(len(data["fetch_history"]["fetched"]), 1)
         self.assertEqual(data["fetch_history"]["fetched"], [10])
-        self.assertIn("freeProxy01", [series["name"]
-                                      for series in data["source_yield_trend"]["series"]])
+        self.assertIn(self.builtin_name,
+                      [series["name"] for series in data["source_yield_trend"]["series"]])
 
     def test_charts_range_mapping(self):
         self.login()
@@ -443,26 +450,98 @@ class SourceApiTest(AdminApiTestBase):
         super(SourceApiTest, self).setUp()
         SourceHandler._invalidate_cache()
 
+    def _source(self, name=None):
+        data = self.api("/admin/api/sources")["data"]
+        if name is None:
+            return data, data["sources"][0]
+        return data, [item for item in data["sources"] if item["name"] == name][0]
+
     def test_sources_list_contract(self):
         self.login()
-        data = self.api("/admin/api/sources")["data"]
-        for field in ("total", "enabled", "custom", "categories", "sources"):
+        data, source = self._source()
+        for field in ("total", "enabled", "builtin", "custom", "categories", "sources"):
             self.assertIn(field, data)
-        self.assertEqual(data["total"], 17)
-        self.assertEqual(data["enabled"], 17)
+        self.assertEqual(data["total"], BUILTIN_COUNT)
+        self.assertEqual(data["builtin"], BUILTIN_COUNT)
         self.assertEqual(data["custom"], 0)
+        self.assertEqual(data["enabled"],
+                         sum(1 for seed in BUILTIN_SOURCES if seed.get("enabled", True)))
         self.assertEqual(data["categories"], ["国内", "国外", "开源列表", "其他"])
-        source = data["sources"][0]
-        for field in ("name", "label", "type", "enabled", "category", "description",
-                      "urls", "parser", "regex", "json_path", "headers",
-                      "use_proxy", "interval", "priority", "created_at",
-                      "updated_at", "stats"):
+        for field in ("name", "label", "type", "builtin", "enabled", "category",
+                      "description", "method", "use_proxy", "timeout", "verify_tls",
+                      "headers", "post_json", "delay", "urls", "pages",
+                      "page_start", "page_size", "follow", "parser", "regex",
+                      "json_path", "json_ip_field", "json_port_field",
+                      "json_proxy_field", "xpath_rows", "xpath_ip", "xpath_port",
+                      "default_port", "encoding", "concurrency", "max_items",
+                      "interval", "priority", "created_at", "updated_at",
+                      "seed_version", "stats"):
             self.assertIn(field, source)
+        self.assertTrue(source["builtin"])
+        self.assertEqual(source["type"], "builtin")
         for field in ("status", "last_check", "count", "valid", "duration_ms",
                       "error", "consecutive_failures", "check_count",
                       "success_rate", "last_ok"):
             self.assertIn(field, source["stats"])
         self.assertEqual(source["stats"]["status"], "unknown")
+
+    def test_builtin_source_editable_all_fields(self):
+        self.login()
+        name = BUILTIN_SOURCES[0]["name"]
+        payload = {
+            "label": "后台改的内置源",
+            "method": "POST",
+            "timeout": 30,
+            "verify_tls": True,
+            "headers": {"X-Test": "1"},
+            "post_json": {"page": "{offset}"},
+            "delay": 0.5,
+            "urls": ["https://example.com/list/{page}"],
+            "pages": 2,
+            "page_start": 1,
+            "page_size": 100,
+            "parser": "regex",
+            "regex": r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d+",
+            "json_path": "data",
+            "xpath_rows": "",
+            "xpath_ip": "",
+            "default_port": 8080,
+            "encoding": "utf-8",
+            "concurrency": 2,
+            "max_items": 300,
+            "interval": 60,
+            "priority": 3,
+        }
+        data = self.api("/admin/api/sources/%s" % name, "put", json=payload)
+        source = data["data"]["source"]
+        self.assertEqual(source["label"], "后台改的内置源")
+        self.assertEqual(source["method"], "POST")
+        self.assertEqual(source["urls"], ["https://example.com/list/{page}"])
+        self.assertEqual(source["parser"], "regex")
+        self.assertEqual(source["default_port"], 8080)
+        self.assertTrue(source["builtin"])
+        self.assertEqual(data["message"], "已保存")
+
+    def test_builtin_source_reset(self):
+        self.login()
+        seed = BUILTIN_SOURCES[0]
+        name = seed["name"]
+        self.api("/admin/api/sources/%s" % name, "put",
+                 json={"label": "被改坏", "parser": "regex", "regex": "x",
+                       "urls": ["https://example.com/x"]})
+        data = self.api("/admin/api/sources/%s/reset" % name, "post", json={})
+        source = data["data"]["source"]
+        self.assertEqual(source["label"], seed["label"])
+        self.assertEqual(source["urls"], seed["urls"])
+        self.assertEqual(source["parser"], seed["parser"])
+        self.assertIn("已恢复默认", data["message"])
+        # 自定义源不支持 reset
+        self.api("/admin/api/sources", "post", expected_status=201, json={
+            "name": "reset_custom", "urls": ["https://example.com/x"],
+            "parser": "regex", "regex": "x"})
+        data = self.api("/admin/api/sources/reset_custom/reset", "post",
+                        json={}, expected_status=400)
+        self.assertEqual(data["code"], "not_builtin")
 
     def test_source_crud_lifecycle(self):
         self.login()
@@ -476,14 +555,18 @@ class SourceApiTest(AdminApiTestBase):
         data = self.api("/admin/api/sources", "post", json=payload, expected_status=201)
         self.assertTrue(data["ok"])
         self.assertEqual(data["data"]["source"]["name"], "my_source_01")
+        self.assertEqual(data["data"]["source"]["method"], "GET")
         self.assertEqual(data["message"], "抓取源已添加")
         data = self.api("/admin/api/sources")["data"]
         self.assertEqual(data["custom"], 1)
-        self.assertEqual(data["total"], 18)
-        # 更新
+        self.assertEqual(data["total"], BUILTIN_COUNT + 1)
+        # 更新（含新增请求/解析字段）
         data = self.api("/admin/api/sources/my_source_01", "put",
-                        json={"label": "改后的名字"})
+                        json={"label": "改后的名字", "method": "POST",
+                              "post_json": {"page": 2}, "pages": 3})
         self.assertEqual(data["data"]["source"]["label"], "改后的名字")
+        self.assertEqual(data["data"]["source"]["method"], "POST")
+        self.assertEqual(data["data"]["source"]["post_json"], {"page": 2})
         # 禁用/启用
         data = self.api("/admin/api/sources/my_source_01/toggle", "post",
                         json={"enabled": False})
@@ -503,11 +586,13 @@ class SourceApiTest(AdminApiTestBase):
 
     def test_source_validation_error_codes(self):
         self.login()
+        builtin_name = BUILTIN_SOURCES[0]["name"]
         base = {"label": "x", "urls": ["https://example.com/x"], "regex": "x"}
-        # 重名
-        payload = dict(base, name="freeProxy01")
-        data = self.api("/admin/api/sources", "post", json=payload, expected_status=400)
-        self.assertIn(data["code"], ("invalid_source", "source_exists"))
+        # 与内置源重名
+        data = self.api("/admin/api/sources", "post",
+                        json=dict(base, name=builtin_name), expected_status=400)
+        self.assertEqual(data["code"], "invalid_source")
+        self.assertIn("name", data.get("details", {}))
         # 非法名称
         data = self.api("/admin/api/sources", "post",
                         json=dict(base, name="1bad"), expected_status=400)
@@ -519,37 +604,49 @@ class SourceApiTest(AdminApiTestBase):
                                   urls=["http://127.0.0.1/x"]), expected_status=400)
         self.assertEqual(data["code"], "invalid_source")
         self.assertIn("urls", data.get("details", {}))
-        # 内置源只读字段
-        data = self.api("/admin/api/sources/freeProxy01", "put",
-                        json={"urls": ["https://example.com/x"]}, expected_status=400)
-        self.assertEqual(data["code"], "builtin_readonly")
+        # 内置源非法字段值（timeout 越界）
+        data = self.api("/admin/api/sources/%s" % builtin_name, "put",
+                        json={"timeout": 2}, expected_status=400)
+        self.assertEqual(data["code"], "invalid_source")
+        self.assertIn("timeout", data.get("details", {}))
+        # 内置源改名
+        data = self.api("/admin/api/sources/%s" % builtin_name, "put",
+                        json={"name": "renamed_source"}, expected_status=400)
+        self.assertEqual(data["code"], "name_immutable")
         # 内置源禁止删除
-        data = self.api("/admin/api/sources/freeProxy01", "delete", expected_status=400)
+        data = self.api("/admin/api/sources/%s" % builtin_name, "delete",
+                        expected_status=400)
         self.assertEqual(data["code"], "builtin_readonly")
         # 删除不存在的源
         data = self.api("/admin/api/sources/no_such_source", "delete",
                         expected_status=400)
         self.assertEqual(data["code"], "source_not_found")
         # toggle 参数类型
-        data = self.api("/admin/api/sources/freeProxy01/toggle", "post",
+        data = self.api("/admin/api/sources/%s/toggle" % builtin_name, "post",
                         json={"enabled": "yes"}, expected_status=400)
         self.assertEqual(data["code"], "invalid_param")
         # 批量检测 names 类型
         data = self.api("/admin/api/sources/check", "post",
-                        json={"names": "freeProxy01"}, expected_status=400)
+                        json={"names": builtin_name}, expected_status=400)
         self.assertEqual(data["code"], "invalid_param")
+        # 校验失败带 details.field
+        data = self.api("/admin/api/sources", "post",
+                        json=dict(base, name="bad_src", regex="(a+)+$"),
+                        expected_status=400)
+        self.assertIn("regex", data.get("details", {}))
 
     def test_single_source_test_endpoint_is_mocked(self):
         self.login()
+        name = BUILTIN_SOURCES[0]["name"]
         fake = mock.MagicMock()
         fake.return_value.check_source.return_value = {
-            "name": "freeProxy01", "status": "ok", "count": 3, "valid": 3,
+            "name": name, "status": "ok", "count": 3, "valid": 3,
             "duration_ms": 12, "error": "", "samples": ["1.2.3.4:80"],
             "checked_at": "2026-11-27 17:00:00", "success_rate": 100.0,
             "consecutive_failures": 0,
         }
         with mock.patch.object(admin_api, "SourceChecker", fake):
-            data = self.api("/admin/api/sources/freeProxy01/test", "post", json={})
+            data = self.api("/admin/api/sources/%s/test" % name, "post", json={})
         self.assertEqual(data["data"]["status"], "ok")
         self.assertEqual(data["data"]["count"], 3)
         fake.return_value.check_source.assert_called_once()
@@ -578,7 +675,8 @@ class SourceApiTest(AdminApiTestBase):
         self.redis.set("proxy_pool:lock:source_check", "test-token", ex=60)
         self.redis.set("proxy_pool:source_check:current", json.dumps({
             "running": True, "task_id": "srcchk_x", "started_at": "2026-11-27 17:00:00",
-            "finished_at": None, "total": 3, "done": 1, "current": "freeProxy02",
+            "finished_at": None, "total": 3, "done": 1,
+            "current": BUILTIN_SOURCES[1]["name"],
             "trigger": "manual", "results": [],
         }))
         data = self.api("/admin/api/sources/check/status")["data"]
@@ -609,6 +707,30 @@ class ConfigApiTest(AdminApiTestBase):
         self.assertEqual(items["ADMIN_PASSWORD"]["value"], "******")
         self.assertFalse(items["DB_CONN"]["editable"])
         self.assertIsInstance(items["PROXIES"]["value"], dict)
+        # v3.1 新增分组与 JSON/接口开关配置项
+        groups = {group["group"] for group in data["groups"]}
+        for name in ("region", "anonymity", "api"):
+            self.assertIn(name, groups)
+        self.assertIsInstance(items["REGION_PROVIDERS"]["value"], list)
+        self.assertIsInstance(items["ANONYMITY_URLS"]["value"], list)
+        self.assertIsInstance(items["API_PORTAL_CUSTOM"]["value"], dict)
+        self.assertIs(items["CHECK_USE_EXISTING_TYPES"]["value"], True)
+        self.assertIs(items["API_GET_ENABLED"]["value"], True)
+
+    def test_config_write_new_api_switch(self):
+        self.login()
+        data = self.api("/admin/api/config", "put",
+                        json={"values": {"API_GET_ENABLED": False,
+                                         "REGION_CACHE_DAYS": 0,
+                                         "ANONYMITY_RECHECK_DAYS": 3}})
+        self.assertIn("API_GET_ENABLED", data["data"]["updated"])
+        self.assertFalse(ConfigHandler().get("API_GET_ENABLED"))
+        self.assertEqual(self.client.get("/get/").status_code, 403)
+        data = self.api("/admin/api/config/reset", "post",
+                        json={"keys": ["API_GET_ENABLED", "REGION_CACHE_DAYS",
+                                       "ANONYMITY_RECHECK_DAYS"]})
+        self.assertIn("API_GET_ENABLED", data["data"]["reset"])
+        self.assertEqual(self.client.get("/get/").status_code, 200)
 
     def test_config_write_effective_and_reset(self):
         self.login()
@@ -687,6 +809,8 @@ class ProxyApiTest(AdminApiTestBase):
         self.assertEqual(len(data["items"]), 2)
         for item in data["items"]:
             self.assertEqual(sorted(item.keys()), sorted(PROXIED_ITEM_FIELDS))
+            self.assertIn("anonymous_time", item)
+            self.assertIn("region_time", item)
         # 过滤
         self.assertEqual(self.api("/admin/api/proxies?type=socks5")["data"]["total"], 1)
         self.assertEqual(self.api("/admin/api/proxies?region=香港")["data"]["total"], 1)
@@ -769,7 +893,7 @@ class ProxyApiTest(AdminApiTestBase):
 class ActionApiTest(AdminApiTestBase):
     def test_actions_scheduler_offline(self):
         self.login()
-        for command in ("fetch", "check"):
+        for command in ("fetch", "check", "region-backfill", "anonymity-backfill"):
             with self.subTest(command=command):
                 data = self.api("/admin/api/actions/%s" % command, "post",
                                 expected_status=503)
@@ -803,6 +927,22 @@ class ActionApiTest(AdminApiTestBase):
         data = self.api("/admin/api/actions/status?task_id=cmd_missing",
                         expected_status=404)
         self.assertEqual(data["code"], "task_not_found")
+
+    def test_actions_backfill_commands_queued(self):
+        Stats().hb_set("scheduler", {"pid": 1, "jobs": []})
+        self.login()
+        # 下发响应沿用 URL 命令名（短横线）；状态接口返回调度器内部命令名（下划线）
+        for command, expected in (("region-backfill", "region_backfill"),
+                                  ("anonymity-backfill", "anonymity_backfill")):
+            with self.subTest(command=command):
+                data = self.api("/admin/api/actions/%s" % command, "post")
+                self.assertEqual(data["data"]["state"], "queued")
+                self.assertEqual(data["data"]["command"], command)
+                task_id = data["data"]["task_id"]
+                status = self.api(
+                    "/admin/api/actions/status?task_id=%s" % task_id)["data"]
+                self.assertEqual(status["command"], expected)
+                self.assertEqual(status["state"], "queued")
 
     def test_actions_source_check_mocked(self):
         self.login()
@@ -870,7 +1010,7 @@ class HealthApiTest(AdminApiTestBase):
         self.assertIn("latency_ms", data["redis"])
         self.assertIn("online", data["scheduler"])
         self.assertIn("heartbeat_age", data["scheduler"])
-        self.assertEqual(data["version"], "3.0.0")
+        self.assertEqual(data["version"], APP_VERSION)
         self.assertIsInstance(data["uptime_seconds"], int)
 
     def test_health_ok_when_all_components_online(self):

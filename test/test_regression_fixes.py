@@ -133,10 +133,11 @@ class SourceRegressionTest(RegressionTestBase):
 
     def test_builtin_source_updated_at_exposed(self):
         handler = SourceHandler()
-        record = handler.update_source("freeProxy01", {"label": "站大爷-改"})
+        name = support.builtin_names()[0]
+        record = handler.update_source(name, {"label": "改名-回归"})
         self.assertTrue(record["updated_at"])
         listed = {item["name"]: item for item in handler.list_sources(include_stats=False)}
-        self.assertTrue(listed["freeProxy01"]["updated_at"])
+        self.assertTrue(listed[name]["updated_at"])
 
 
 class ApiRegressionTest(RegressionTestBase):
@@ -166,7 +167,7 @@ class ApiRegressionTest(RegressionTestBase):
 class HandlerRegressionTest(RegressionTestBase):
     def test_put_total_proxy_count_works(self):
         handler = ProxyHandler()
-        handler.putTotalProxyCount({"total": 5, "freeProxy01": 5})
+        handler.putTotalProxyCount({"total": 5, "srcA": 5})
         raw = handler.getProxyCount()
         self.assertIn('"total"', raw)
         self.assertEqual(handler.db.getCount()["total"], 0)
@@ -183,10 +184,11 @@ class SourceCheckerTimeoutTest(RegressionTestBase):
                 yield "1.2.3.%d:8080" % (index % 250 + 1)
 
         support.set_config({"SOURCE_CHECK_TIMEOUT": 5})
+        builtin_name = support.builtin_names()[0]
         with mock.patch.dict("os.environ", {"SOURCE_CHECK_TIMEOUT": "1"}):
             self.conf._invalidate_cache()
             with mock.patch.object(SH, "resolve_fetcher", return_value=slow_fetcher):
-                result = SourceChecker().check_source("freeProxy13", trigger="test")
+                result = SourceChecker().check_source(builtin_name, trigger="test")
         self.conf._invalidate_cache()
         self.assertEqual(result["status"], "degraded")
         self.assertGreater(result["count"], 0)
