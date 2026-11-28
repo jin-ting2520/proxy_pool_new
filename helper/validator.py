@@ -18,6 +18,7 @@
 __author__ = 'jingting'
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -211,27 +212,63 @@ def create_proxy_connector(proxy, proxy_type, useSsl=False):
         return None
 
 
-async def _head_via_proxy(proxy, proxy_type, url, useSsl=False, request_ssl=None):
-    """
-    通过指定代理发起一次 HEAD 校验，返回状态码是否 200。
+def _check_urls(kind):
+    """读取校验目标地址列表（优先 JSON 列表，回退旧版单地址）。"""
+    try:
+        values = conf.httpCheckUrls if kind == "http" else conf.httpsCheckUrls
+        if isinstance(values, str):
+            values = json.loads(values)
+        if isinstance(values, list) and values:
+            urls = [str(item).strip() for item in values
+                    if isinstance(item, str) and item.strip()]
+            if urls:
+                return urls[:8]
+    except Exception:
+        pass
+    fallback = conf.httpUrl if kind == "http" else conf.httpsUrl
+    return [str(fallback)] if fallback else []
 
-    连接器必须绑定具体代理（socks 代理无法像 http 代理一样用 proxy= 参数），
-    因此这里只做「单次请求 + 全局并发信号量 + 快速失败」，不再为每个校验创建
-    额外可复用的连接池（session 用后即关，避免 100 worker 下连接堆积）。
+
+async def _probe_via_proxy(proxy, proxy_type, urls, useSsl=False, request_ssl=None):
     """
+    通过指定代理校验 URL 列表：按顺序尝试，任一地址返回 2xx/3xx 即通过。
+
+    先 HEAD（轻量）；若目标拒绝 HEAD（403/405 等）再用 GET 试同一地址；网络层
+    失败直接放弃剩余地址（多半是代理不可用），避免逐地址超时拖慢整体校验。
+    """
+    if not urls:
+        return False
     connector = create_proxy_connector(proxy, proxy_type, useSsl)
     if connector is None:
         return False
     try:
         async with get_check_semaphore():
             async with aiohttp.ClientSession(connector=connector, timeout=SESSION_TIMEOUT) as session:
-                async with session.head(url, headers=HEADER, timeout=REQUEST_TIMEOUT, ssl=request_ssl) as resp:
-                    return resp.status == 200
+                for url in urls:
+                    try:
+                        async with session.head(url, headers=HEADER,
+                                                timeout=REQUEST_TIMEOUT, ssl=request_ssl,
+                                                allow_redirects=True) as resp:
+                            if 200 <= resp.status < 400:
+                                return True
+                            if resp.status not in (400, 403, 405, 501):
+                                return False
+                    except Exception as exc:
+                        logger.debug("代理校验连接失败 %s -> %s: %s", proxy, url, exc)
+                        return False
+                    try:
+                        async with session.get(url, headers=HEADER,
+                                               timeout=REQUEST_TIMEOUT, ssl=request_ssl,
+                                               allow_redirects=True) as resp:
+                            if 200 <= resp.status < 400:
+                                return True
+                    except Exception:
+                        return False
+                return False
     except Exception as e:
-        logger.debug("代理校验失败 %s -> %s: %s", proxy, url, e)
+        logger.debug("代理校验失败 %s: %s", proxy, e)
         return False
     finally:
-        # ClientSession 正常关闭时会一起关闭 connector；异常路径下兜底关闭，避免连接泄漏
         try:
             if not connector.closed:
                 connector.close()
@@ -239,46 +276,51 @@ async def _head_via_proxy(proxy, proxy_type, url, useSsl=False, request_ssl=None
             pass
 
 
+async def _head_via_proxy(proxy, proxy_type, url, useSsl=False, request_ssl=None):
+    """兼容旧调用：单地址校验。"""
+    return await _probe_via_proxy(proxy, proxy_type, [url], useSsl, request_ssl)
+
+
 @ProxyValidator.addHttpValidator
 async def httpTimeOutValidator(proxy):
     """http检测超时 http代理连接http网站"""
-    return await _head_via_proxy(proxy, ProxyType.HTTP, conf.httpUrl)
+    return await _probe_via_proxy(proxy, ProxyType.HTTP, _check_urls("http"))
 
 
 @ProxyValidator.addHttptohttpsValidator
 async def httptohttpsTimeOutValidator(proxy):
     """https检测超时  http代理连接https网站"""
-    return await _head_via_proxy(proxy, ProxyType.HTTP, conf.httpsUrl, request_ssl=False)
+    return await _probe_via_proxy(proxy, ProxyType.HTTP, _check_urls("https"), request_ssl=False)
 
 
 @ProxyValidator.addHttpsValidator
 async def httpsTimeOutValidator(proxy):
     """https检测超时  https代理连接https网站"""
-    return await _head_via_proxy(proxy, ProxyType.HTTP, conf.httpsUrl, useSsl=True)
+    return await _probe_via_proxy(proxy, ProxyType.HTTP, _check_urls("https"), useSsl=True)
 
 
 @ProxyValidator.addSocks4Validator
 async def socks4TimeOutValidator(proxy):
     """socks4检测超时 socks4代理连接http网站"""
-    return await _head_via_proxy(proxy, ProxyType.SOCKS4, conf.httpUrl)
+    return await _probe_via_proxy(proxy, ProxyType.SOCKS4, _check_urls("http"))
 
 
 @ProxyValidator.addSocks4tohttpsValidator
 async def socks4tohttpsTimeOutValidator(proxy):
     """socks4检测超时 socks4代理连接https网站"""
-    return await _head_via_proxy(proxy, ProxyType.SOCKS4, conf.httpsUrl, request_ssl=False)
+    return await _probe_via_proxy(proxy, ProxyType.SOCKS4, _check_urls("https"), request_ssl=False)
 
 
 @ProxyValidator.addSocks5Validator
 async def socks5TimeOutValidator(proxy):
     """socks5检测超时 socks5代理连接http网站"""
-    return await _head_via_proxy(proxy, ProxyType.SOCKS5, conf.httpUrl)
+    return await _probe_via_proxy(proxy, ProxyType.SOCKS5, _check_urls("http"))
 
 
 @ProxyValidator.addSocks5tohttpsValidator
 async def socks5tohttpsTimeOutValidator(proxy):
     """socks5检测超时  socks5代理连接https网站"""
-    return await _head_via_proxy(proxy, ProxyType.SOCKS5, conf.httpsUrl, request_ssl=False)
+    return await _probe_via_proxy(proxy, ProxyType.SOCKS5, _check_urls("https"), request_ssl=False)
 
 
 # 示例自定义校验器 异步

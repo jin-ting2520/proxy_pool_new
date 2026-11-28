@@ -34,7 +34,7 @@ BANNER = r"""
 ****************************************************************
 """
 
-VERSION = "3.3.1"
+VERSION = "3.4.0"
 
 # ############### server config ###############
 HOST = "0.0.0.0"
@@ -93,9 +93,22 @@ TABLE_NAME = 'use_proxy'
 
 # ############# proxy validator #################
 # 代理验证目标网站
-HTTP_URL = "http://httpbin.org/ip"
+HTTP_URL = "http://www.msftconnecttest.com/connecttest.txt"
 
-HTTPS_URL = "https://httpbin.org/ip"
+HTTPS_URL = "https://www.baidu.com"
+
+# 代理校验目标地址列表（v3.4.0）：按顺序尝试，任一地址返回 2xx/3xx 即视为该代理可用。
+# 单一 httpbin 在部分网络/代理下不可达，会导致可用代理被误判失效；这里使用全球可达的轻量地址。
+HTTP_CHECK_URLS = [
+    "http://www.msftconnecttest.com/connecttest.txt",
+    "http://www.baidu.com",
+    "http://httpbin.org/ip",
+]
+HTTPS_CHECK_URLS = [
+    "https://www.baidu.com",
+    "https://www.microsoft.com",
+    "https://httpbin.org/ip",
+]
 
 # 抓取代理时使用的代理是否使用代理
 USE_PROXY = True
@@ -108,8 +121,8 @@ WORKERS_NUMBER = 100
 # 代理验证时超时时间（秒）
 VERIFY_TIMEOUT = 10
 
-# 代理抓取最小时间间隔（分钟）
-FETCH_INTERVAL = 480
+# 代理抓取最小时间间隔（分钟）；免费代理寿命短，默认 2 小时抓取一次
+FETCH_INTERVAL = 120
 
 # 单个抓取源的最大抓取时长（秒），超时后放弃该源本次抓取
 FETCH_SOURCE_TIMEOUT = 180
@@ -130,8 +143,8 @@ CHECK_INTERVAL = 120
 # 近PROXY_CHECK_COUNT次校验中允许的最大失败次数,超过则剔除代理
 MAX_FAIL_COUNT = 3
 
-# proxyCheck时代理数量少于POOL_SIZE_MIN触发抓取
-POOL_SIZE_MIN = 100
+# proxyCheck 时代理数量少于 POOL_SIZE_MIN 先触发一次抓取（v3.4.0 默认 2000，加快池子恢复）
+POOL_SIZE_MIN = 2000
 
 # ############# 抓取源可用性检测 #################
 # 是否开启定时抓取源可用性检测

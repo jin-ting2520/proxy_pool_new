@@ -39,7 +39,7 @@
 -------------------------------------------------
 """
 
-SOURCE_SEED_VERSION = "3.2.1"
+SOURCE_SEED_VERSION = "3.4.0"
 
 SOURCE_CATEGORIES = ["国内", "国外", "开源列表", "其他"]
 
@@ -201,7 +201,9 @@ BUILTIN_SOURCES = [
     ),
     _raw_list(
         "b4rc0deList", "B4RC0DE-TM/proxy-list",
-        ["https://raw.githubusercontent.com/B4RC0DE-TM/proxy-list/main/HTTP.txt"],
+        ["https://raw.githubusercontent.com/B4RC0DE-TM/proxy-list/main/HTTP.txt",
+         "https://raw.githubusercontent.com/B4RC0DE-TM/proxy-list/main/SOCKS4.txt",
+         "https://raw.githubusercontent.com/B4RC0DE-TM/proxy-list/main/SOCKS5.txt"],
         "GitHub B4RC0DE-TM 代理列表（HTTP，实测 ~3185 条）",
         concurrency=1,
     ),
@@ -215,7 +217,8 @@ BUILTIN_SOURCES = [
         "monosansList", "monosans/proxy-list",
         ["https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
          "https://cdn.jsdelivr.net/gh/monosans/proxy-list@main/proxies/http.txt",
-         "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt"],
+         "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt",
+         "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks4.txt"],
         "GitHub monosans 代理列表（HTTP/SOCKS5，raw + jsDelivr 镜像兜底）",
         concurrency=2,
     ),
@@ -223,7 +226,8 @@ BUILTIN_SOURCES = [
         "proxiflyList", "proxifly/free-proxy-list",
         ["https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt",
          "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks4/data.txt",
-         "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt"],
+         "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt",
+         "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/https/data.txt"],
         "GitHub proxifly 免费代理列表（HTTP/SOCKS4/SOCKS5，文本带协议前缀自动容错）",
         concurrency=3,
     ),
@@ -256,6 +260,42 @@ BUILTIN_SOURCES = [
          "https://raw.githubusercontent.com/roosterkid/openproxylist/main/SOCKS5_RAW.txt"],
         "GitHub roosterkid 代理列表（HTTPS/SOCKS5）",
         concurrency=2,
+    ),
+    _raw_list(
+        "ercinList", "ErcinDedeoglu/proxies",
+        ["https://raw.githubusercontent.com/ErcinDedeoglu/proxies/main/proxies/http.txt",
+         "https://raw.githubusercontent.com/ErcinDedeoglu/proxies/main/proxies/socks4.txt",
+         "https://raw.githubusercontent.com/ErcinDedeoglu/proxies/main/proxies/socks5.txt"],
+        "GitHub ErcinDedeoglu 大列表（HTTP/SOCKS4/SOCKS5，实测约 7 万条）",
+        concurrency=3,
+    ),
+    _raw_list(
+        "proxy4parsingList", "proxy4parsing/proxy-list",
+        ["https://raw.githubusercontent.com/proxy4parsing/proxy-list/main/http.txt"],
+        "GitHub proxy4parsing 大列表（HTTP，实测约 1.9 万条）",
+        concurrency=2,
+    ),
+    _raw_list(
+        "aliiList", "ALIILAPRO/Proxy",
+        ["https://raw.githubusercontent.com/ALIILAPRO/Proxy/main/http.txt",
+         "https://raw.githubusercontent.com/ALIILAPRO/Proxy/main/socks4.txt",
+         "https://raw.githubusercontent.com/ALIILAPRO/Proxy/main/socks5.txt"],
+        "GitHub ALIILAPRO 代理列表（HTTP/SOCKS4/SOCKS5）",
+        concurrency=2,
+    ),
+    _raw_list(
+        "hideipList", "zloi-user/hideip.me",
+        ["https://raw.githubusercontent.com/zloi-user/hideip.me/main/http.txt",
+         "https://raw.githubusercontent.com/zloi-user/hideip.me/main/socks4.txt",
+         "https://raw.githubusercontent.com/zloi-user/hideip.me/main/socks5.txt"],
+        "GitHub hideip.me 代理列表（HTTP/SOCKS4/SOCKS5）",
+        concurrency=2,
+    ),
+    _source(
+        name="cnFreeList", label="Lionkings 国内免费代理", category="国内",
+        description="GitHub 国内免费代理列表（cnfree.txt，直连抓取）",
+        urls=["https://raw.githubusercontent.com/saisuiu/Lionkings-Http-Proxys-Proxies/main/cnfree.txt"],
+        parser="text", use_proxy=False, timeout=20, concurrency=1,
     ),
     _raw_list(
         "xyzsList", "xyzs996/free-proxy-health-list",

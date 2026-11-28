@@ -85,8 +85,8 @@ class BuiltinSeedTest(SourceManagerTestBase):
         stored = self.redis.hgetall(SOURCES_HASH)
         self.assertEqual(sorted(stored.keys()), sorted(BUILTIN_INDEX.keys()))
         self.assertEqual(len(BUILTIN_SOURCES), BUILTIN_COUNT)
-        # v3.2 契约：内置源共 23 个（与 fetcher/sourceMeta.py 一致）
-        self.assertEqual(BUILTIN_COUNT, 23)
+        # v3.4 契约：内置源共 28 个（与 fetcher/sourceMeta.py 一致）
+        self.assertEqual(BUILTIN_COUNT, 28)
         # v3.2：默认单源不限量（全局与内置源 max_items 均为 0）
         from setting import FETCH_MAX_PROXIES_PER_SOURCE
         self.assertEqual(FETCH_MAX_PROXIES_PER_SOURCE, 0)
@@ -110,6 +110,10 @@ class BuiltinSeedTest(SourceManagerTestBase):
         # v3.2 新增源与元数据源
         for new_name in ("xyzsList", "stormsiaList", "proxyscrapeJson",
                          "proxiflyJson", "proxyListPlus"):
+            self.assertIn(new_name, BUILTIN_INDEX)
+        # v3.4.0 新增大产出源
+        for new_name in ("ercinList", "proxy4parsingList", "aliiList",
+                         "hideipList", "cnFreeList"):
             self.assertIn(new_name, BUILTIN_INDEX)
         self.assertTrue(BUILTIN_INDEX["geonode"].get("metadata"))
         self.assertTrue(BUILTIN_INDEX["proxyscrapeJson"].get("metadata"))

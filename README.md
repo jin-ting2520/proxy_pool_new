@@ -13,7 +13,7 @@
 | 🖥 可视化管理后台 | `/admin`：深色主题 SPA（概览 / 抓取源 / 实时配置 / 代理浏览 / 运行日志），登录鉴权 + CSRF + 登录限流 |
 | 🌐 可视化 API 门户 | 浏览器访问根路径 `/`（或 `/docs`）展示 API 文档、实时池状态与**在线试调**；API 客户端访问仍返回 JSON；接口元数据可通过 `API_PORTAL_CUSTOM` 配置 |
 | 🔍 抓取源可用性检测 | 对每个抓取源真实拉取一次，统计条数/耗时/合法率，支持单源检测、批量检测（带进度）、定时检测、连续失败自动禁用 |
-| 🗂 抓取源全部配置化 | **23 个内置源全部以「URL + 解析规则」配置化**（不再写死代码），可在后台修改 URL/解析/请求头/启停/一键恢复默认；同样支持零代码新增自定义源 |
+| 🗂 抓取源全部配置化 | **28 个内置源全部以「URL + 解析规则」配置化**（不再写死代码），可在后台修改 URL/解析/请求头/启停/一键恢复默认；同样支持零代码新增自定义源 |
 | ⚙️ 实时配置 | 配置中心三层优先级（运行期配置 > 环境变量 > setting.py），管理后台修改秒级生效；分组表单 + 校验 + 恢复默认 |
 | 📊 可视化图表 | 代理池趋势、代理类型/匿名级别/地区分布、来源产出、源健康状态、抓取/存活检测历史、API 请求趋势、抓取源有效数趋势（自研 Canvas 图表库，零外部依赖） |
 | 📈 指标与监控 | `/health` 健康检查、`/metrics` Prometheus 指标、`/stats/` 统计摘要、服务/调度器心跳 |
@@ -29,53 +29,32 @@
 | --- | --- |
 | ![管理后台概览](docs/images/admin-dashboard.png) | ![API 门户](docs/images/api-portal.png) |
 
-### v3.3.0 更新（2026-11-28）
+## 更新记录（截至 v3.4.0）
 
-- **代理生命周期大图**：概览页将「抓取源产出 / 抓取历史 / 检测历史」合并为一张生命周期流转图——顶部列出全部启用抓取源及其绿色产出池，粒子动效展示「抓取 → 格式校验 → 存活代理池 → 存活检测失效 → 清除」的完整链路，中央存活池与灰色失效池实时显示数量，鼠标悬停可查看明细。
+> 早期版本按版本号逐条记录；后续变更统一汇总在本节，不再每次发版追加新章节。
 
-### v3.2.4 更新（2026-11-28）
+### 平台与后台
+- 可视化管理后台（概览 / 抓取源 / 实时配置 / 代理浏览 / 运行日志）+ 登录鉴权、CSRF、登录限流、IP 白名单；默认密码改为**首次启动自动随机生成**（`data/initial_admin_password.txt`）。
+- 概览拆分为「调度器状态」与「最近运行 / 任务」；任务按时间倒序持久化，长时间抓取显示「后台运行」而非误报过期，调度器重启自动把中断任务标记失败。
+- 代理生命周期大图：顶部各启用源全部抓取量 → 中央「所有抓取代理」池 → 周围各源有效代理池 → 灰色无效/失效池 → 清除出口，粒子动效 + tooltip。
+- 实时配置中心（运行期 > 环境变量 > setting.py）与配置元数据驱动的后台表单；上游代理健康检查与自动降级（上游不可用时源检测标记降级、抓取跳过代理源、页面告警）。
 
-- 概览「最近任务 / 状态」拆分为两张卡：**「调度器状态」**（服务端/调度器/定时任务）与 **「最近运行 / 任务」**（最近抓取/检测/源检测/手动任务，按时间倒序），信息更清晰。
+### 抓取源与校验
+- 内置源全部配置化（28 个，URL + 解析规则可在后台编辑/恢复默认，7 种解析器、多 URL 并发、分页/二次请求/元数据预填）；失效源下线并按实测新增 GitHub 大列表、ProxyScrape、openproxylist、geonode、ProxyListPlus、ErcinDedeoglu 等。
+- 单源默认不限量；抓取间隔默认 2 小时、池子低于 2000 时检测前自动补抓；抓取源列表支持按源「立即抓取」、抓取时间/全量检测统计。
+- 代理校验目标可配置（`HTTP_CHECK_URLS/HTTPS_CHECK_URLS`，默认微软连通性检测/百度/httpbin，任一 2xx/3xx 通过，HEAD 拒绝时回退 GET），减少可用代理被误判失效。
 
-### v3.2.3 更新（2026-11-28）
+### 地区与匿名
+- 地区查询修复：百度直连 → pconline 限流 → ip-api 代理批量 → **ip2region xdb 离线库**（内置 `data/ip2region_v4.xdb`，约 10.6MB）四级降级 + `/24` 缓存 + 定时回填，线上覆盖率达 100%。
+- 匿名级别修复：支持 HTTP/SOCKS4/SOCKS5、可配置多回显端点、失败不覆盖已知值、按天复检、历史「非HTTP代理」统一归一 `-1` 并由回填任务补齐。
 
-- **上游代理健康检查与自动降级**：新增 `helper/upstream.py`，对上游代理做带 60 秒缓存的健康探测；上游不可用时：
-  - 需要代理的抓取源检测标记为「降级/degraded」（不计入连续失败、不触发自动禁用），直连国内源继续检测；
-  - 抓取任务自动跳过需要代理的源，且不用局部结果覆盖全局「累计抓取」计数；
-  - 管理后台概览返回 `upstream` 状态，页面显示「上游代理不可用」提示，恢复后自动继续。
-- **代理浏览页来源列固定宽度**：超长来源列表改为固定最大宽度 + 省略号，悬停显示完整来源，避免挤压匿名/状态列。
+### API 与性能
+- 可视化 API 门户（`/`、`/docs`、`/api/portal`，在线试调与实时状态）；14 个公共接口独立开关；`type` 参数支持逗号多选。
+- 抓取/校验链路优化：多源并发、已分类代理只复检已有类型、地区只读缓存、异步校验与信号量限流；修复端口正则、ReDoS 防护、quickjs 降级等已知问题。
 
-### v3.2.2 更新（2026-11-28）
-
-- **抓取源「立即抓取」**：抓取源列表每行新增「立即抓取」按钮，只抓取该源并校验入池（`POST /admin/api/sources/<name>/fetch`，任务可复用/去重，进度在最近任务中查看）。
-- **抓取源列调整**：移除「抓取数量」列，保留「抓取时间」；「数量 / 有效」为全量检测统计（单源检测样本量默认 0=不限量）。
-- **最近任务体验**：任务列表按时间倒序持久化；手动抓取超时不再误报「已过期」，改为「后台运行」；调度器重启时自动把中断任务标记失败。
-
-### v3.2 更新（2026-11-27）
-
-- **单源不限量**：`FETCH_MAX_PROXIES_PER_SOURCE` 默认改为 `0`（不限量），内置源也不再设置单源上限；超大列表源可按源设置 `max_items` 单独限量。
-- **源元数据预填**：抓取源新增 `metadata` 配置，可从 geonode / proxyscrape / proxifly 等 JSON 源自带的 `anonymity`、`country`、`city` 字段**直接预填代理匿名额与地区**，避免全量重复检测。
-- **ip2region 离线地区库（第四降级）**：内置 `data/ip2region_v4.xdb`（约 10.6MB，Apache-2.0），纯 Python 读取，地区查询链为 百度 → pconline → ip-api → **ip2region xdb**（离线兜底，微秒级），可用 `REGION_XDB_ENABLED/REGION_XDB_PATH` 配置。
-- **新增可用抓取源**：新增 ProxyListPlus（HTML 表格，修正 IP/端口列）、ProxyScrape v4、xyzs996 校验列表、stormsia、ProxyScrape JSON、proxifly JSON 等，内置源 23 个；XPath 解析器增加「整行文本兜底提取」，列偏移/页面结构微调不再直接归零。
-- **管理后台初始随机密码**：不再使用默认 `自动生成的随机密码`；首次启动自动生成 16 位随机密码，写入 `data/initial_admin_password.txt`（600 权限）并打印到启动日志，可用环境变量 `ADMIN_PASSWORD` 或后台「实时配置」覆盖/修改。
-- **界面预览**：README 新增管理后台与 API 门户演示截图（`docs/images/`）。
-
-### v3.1 更新（2026-11-27）
-
-- **抓取源全部配置化**：23 个内置源全部改为「URL + 解析规则」配置（与自定义源同一模型），可在管理后台直接修改/启用/恢复默认；新增 7 种解析器（regex / json / json_embed / xpath / xpath_js / base64_regex / text）、多 URL 并发、`{page}`/`{offset}` 分页、二次请求（follow）、单源限量。
-- **抓取源按实测重建**：下线失效源（站大爷 WAF、free-proxy-list 付费化、稻壳 TLS 故障、freeproxylist.cc JS 渲染、小幻站点挂起、proxy5 JS、proxydb API 404），新增 GitHub 大列表/ProxyScrape/openproxylist/geonode 等 12+ 个可稳定抓取的源。
-- **地区查询修复**：百度（直连、全中文、0.1s 级）→ pconline（串行限流）→ ip-api（经代理 batch 100 条/请求）多源降级 + `/24` 缓存 + 定时回填任务；校验链路不再逐代理外网查询。
-- **匿名级别修复**：支持 HTTP/SOCKS4/SOCKS5 检测；回显接口可配置；按 origin 与代理出口 IP、回显请求头判定；失败不再覆盖已知值；历史「未知/非HTTP代理」统一归为 `-1` 并由回填任务补齐。
-- **API 门户与接口开关**：根路径浏览器访问为可视化 API 文档（含实时状态与在线试调），每个公共接口可通过 `API_*_ENABLED` 单独开关；`type` 参数支持逗号多选（如 `http,socks5`）。
-- **检测优化**：已分类代理默认只复检已有类型（`CHECK_USE_EXISTING_TYPES`）；抓取默认单源限量 2000，避免超大列表灌入垃圾代理。
-- **代理类型语义明确**：`http` / `httptohttps` / `https` / `socks4` / `socks4tohttps` / `socks5` / `socks5tohttps` 含义见下文与管理后台 API 门户；`anonymous` 取值为 `0 透明 / 1 匿名 / 2 高匿 / -1 未知`。
-
-### 相比上游版本的修复/优化（历史）
-
-- 去除 imp 依赖报错；代理地区获取失败；`ProxyValidator` 中 http/https 超时校验代理使用错误；docker 运行时 `start.sh` 缺失
-- 随机 User-Agent、代理源更新、`WebRequest.Session`（携带 Cookie）、抓取源自动加载、count 重构、txt 接口、查询参数
-- 获取 http 代理匿名级别、抓取代理时可走上游代理、日志文件配置、`proxy_type` 字段、随机 UA 校验、socks4/socks5 抓取与校验
-- docker 挂载、count 存活率统计、quickjs 支持 JS 运算、代理采集/检查定时任务重构、asyncio + aiohttp 异步校验（40w 代理 4~5 天 → 约 4 小时）
+### 历史（v3.0 之前，上游版本修复）
+- 去除 imp 依赖报错；修复代理地区获取失败、`ProxyValidator` 中 http/https 超时校验代理使用错误、docker 运行时 `start.sh` 缺失；随机 User-Agent、代理源更新、`WebRequest.Session`（携带 Cookie）、抓取源自动加载、count 重构、txt 接口。
+- 获取 http 代理匿名级别、抓取代理时可走上游代理、日志文件配置、`proxy_type` 字段、socks4/socks5 抓取与校验；docker 挂载、count 存活率统计、quickjs 支持 JS 运算、代理采集/检查定时任务重构、asyncio + aiohttp 异步校验（40w 代理 4~5 天 → 约 4 小时）。
 
 ---
 
@@ -156,6 +135,8 @@ TABLE_NAME=use_proxy
 | `ANONYMITY_BACKFILL_ENABLED` / `_INTERVAL` / `_BATCH` | true / 10 分钟 / 60 | 匿名回填任务开关/间隔/批量 |
 | `API_PORTAL_ENABLED` / `API_PORTAL_TITLE` / `API_PORTAL_DESCRIPTION` / `API_PORTAL_CUSTOM` | true / ... | API 门户开关/标题/说明/自定义元数据 |
 | `API_*_ENABLED` | true | 14 个公共接口独立开关（如 API_GET_ENABLED、API_CLEARDB_ENABLED） |
+| `HTTP_CHECK_URLS` / `HTTPS_CHECK_URLS` | 微软连通性检测/百度/httpbin | 代理校验目标列表（任一 2xx/3xx 即通过） |
+| `FETCH_INTERVAL` / `POOL_SIZE_MIN` | 120 分钟 / 2000 | 抓取间隔 / 池子低于该值时检测前自动补抓 |
 | `SNAPSHOT_INTERVAL` / `STATS_RETENTION_DAYS` | 5 分钟 / 7 天 | 图表快照间隔 / 统计保留 |
 | `ALERT_ENABLED` / `ALERT_WEBHOOK_URL` | false / 空 | Webhook 告警（池子过小 / 源连续失败） |
 | `INPUT_LOG_FILE` / `LOG_FILE_SAVE_DATE` / `LOG_LEVEL` | true / 1 / INFO | 日志配置 |
@@ -169,7 +150,7 @@ TABLE_NAME=use_proxy
 访问 `http://<host>:5010/admin`，登录后：
 
 1. **概览**：池子总量/累计抓取/源健康/API 请求/CPU/内存/Redis 统计卡；池趋势、类型环形、匿名柱状、地区 Top10、源产出、源状态、抓取/检测历史、API 趋势等图表（时间范围 1h/6h/24h/7d/30d）。
-2. **抓取源**：23 个内置源（全部配置化，可编辑 URL/解析规则/请求头等）+ 自定义源；状态灯、最近检测、条数/合法数、耗时、成功率、连续失败；启停开关、单源检测、批量检测进度、历史记录、恢复默认、新增/编辑/删除自定义源。
+2. **抓取源**：28 个内置源（全部配置化，可编辑 URL/解析规则/请求头等）+ 自定义源；状态灯、最近检测、条数/合法数、耗时、成功率、连续失败；启停开关、单源检测、批量检测进度、历史记录、恢复默认、新增/编辑/删除自定义源。
 3. **实时配置**：分组表单，类型感知控件（开关/数字/下拉/JSON/密码），脏字段保存、单项与全部恢复默认。
 4. **代理浏览**：按类型/匿名/地区/关键字筛选、排序分页、单代理实时检测、删除、清空（输入 CLEAR 确认）、导出 CSV/TXT。
 5. **运行日志**：scheduler/checker/fetcher/launcher/api 日志在线查看，支持行数、关键字过滤、自动刷新。
@@ -184,7 +165,7 @@ TABLE_NAME=use_proxy
 - `headers`：自定义请求头（JSON）；`use_proxy`：是否经上游代理访问
 - `interval`：该源建议抓取间隔（0=跟随全局）；`enabled`：是否启用
 
-**内置源同样完全可配置**：23 个内置源的默认定义在 `fetcher/sourceMeta.py`（作为种子初始化到 Redis），管理后台可直接编辑 URL、请求方式、Header、分页、解析规则（regex/json/json_embed/xpath/xpath_js/base64_regex/text）、并发与限量等，并可一键「恢复默认」。自定义源与内置源使用同一套配置模型与抓取引擎。
+**内置源同样完全可配置**：28 个内置源的默认定义在 `fetcher/sourceMeta.py`（作为种子初始化到 Redis），管理后台可直接编辑 URL、请求方式、Header、分页、解析规则（regex/json/json_embed/xpath/xpath_js/base64_regex/text）、并发与限量等，并可一键「恢复默认」。自定义源与内置源使用同一套配置模型与抓取引擎。
 
 新增/调整内置源只需修改 `fetcher/sourceMeta.py` 的种子并提升 `SOURCE_SEED_VERSION`，升级时自动补充新源、清理已下线源（用户手动改过的源保留用户配置）。
 

@@ -1,4 +1,4 @@
-# ProxyPool 管理后台 API 契约（v3.3.1；兼容 v3.0/v3.1）
+# ProxyPool 管理后台 API 契约（v3.4.0；兼容 v3.0/v3.1）
 
 > 本文件是前后端并行开发的**唯一接口契约**。前端（`templates/admin.html` + `static/admin/*`）必须严格按照本契约调用接口；后端实现与本契约保持一致。
 >
@@ -547,3 +547,14 @@ POST /admin/api/sources/<name>/reset
   - 中央为**所有抓取代理池**（`overview.pool.fetched_total`，小字显示当前存活 `overview.pool.total`），周围绿色小池为各源有效代理（`source_yield.alive`），灰色无效池 = 所有抓取 - 有效之和（附本轮检测移除）；`source_yield` 新增 `last_fetched`（最近一次全量抓取该源全部条数）供顶部源池展示；
   - 展示本轮抓取 `fetch.last_run.fetched/saved`、检测 `check.last_run.checked/alive`，动效表示「抓取 → 校验 → 入池 → 检测失效 → 清除」。
 - 无新增后端接口；数据仍来自 `GET /admin/api/overview` 与 `GET /admin/api/charts`。
+
+
+---
+
+## 15. v3.4.0 变更（2026-11-28）
+
+- 实时配置新增 `HTTP_CHECK_URLS`、`HTTPS_CHECK_URLS`（JSON 数组，最多 8 个 http(s) 地址）：代理校验按顺序尝试，任一地址返回 2xx/3xx 即通过；目标拒绝 HEAD 时自动回退 GET。
+- 默认调整：`FETCH_INTERVAL=120`（分钟）、`POOL_SIZE_MIN=2000`（池子低于该值检测前自动补抓）；旧字段 `HTTP_URL`/`HTTPS_URL` 保留兼容。
+- `SOURCE_SEED_VERSION=3.4.0`：内置源新增 ercinList / proxy4parsingList / aliiList / hideipList / cnFreeList，并扩展 proxifly/monosans/B4RC0DE 的 HTTPS/SOCKS 列表地址（共 28 个内置源）。
+- `charts.source_yield[]` 含 `last_fetched`（v3.3.1 起）。
+

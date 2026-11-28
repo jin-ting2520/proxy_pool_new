@@ -831,7 +831,7 @@ class ConfigApiTest(AdminApiTestBase):
         data = self.api("/admin/api/config/reset", "post",
                         json={"keys": ["FETCH_INTERVAL"]})
         self.assertEqual(data["data"]["reset"], ["FETCH_INTERVAL"])
-        self.assertEqual(ConfigHandler().get("FETCH_INTERVAL"), 480)
+        self.assertEqual(ConfigHandler().get("FETCH_INTERVAL"), 120)
 
     def test_config_restart_required_flag(self):
         self.login()
@@ -872,7 +872,7 @@ class ConfigApiTest(AdminApiTestBase):
         ConfigHandler().set_many({"FETCH_INTERVAL": 240, "MAX_FAIL_COUNT": 9})
         data = self.api("/admin/api/config/reset", "post", json={})
         self.assertIn("FETCH_INTERVAL", data["data"]["reset"])
-        self.assertEqual(ConfigHandler().get("FETCH_INTERVAL"), 480)
+        self.assertEqual(ConfigHandler().get("FETCH_INTERVAL"), 120)
 
 
 class ProxyApiTest(AdminApiTestBase):

@@ -61,7 +61,7 @@ class ConfigTestBase(unittest.TestCase):
 
 class PriorityTest(ConfigTestBase):
     def test_default_layer(self):
-        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 480)
+        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 120)
         self.assertEqual(self.conf.get_source("FETCH_INTERVAL"), "default")
         self.assertEqual(self.conf.get("TIMEZONE"), "Asia/Shanghai")
         self.assertTrue(self.conf.get("ADMIN_ENABLED"))
@@ -96,7 +96,7 @@ class PriorityTest(ConfigTestBase):
         os.environ.pop("FETCH_INTERVAL", None)
         self.conf._invalidate_cache()
         self.conf.reset(["FETCH_INTERVAL"])
-        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 480)
+        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 120)
         self.assertEqual(self.conf.get_source("FETCH_INTERVAL"), "default")
 
     def test_hot_update_visible_to_other_instance(self):
@@ -166,7 +166,7 @@ class ValidationTest(ConfigTestBase):
     def test_atomicity_all_or_nothing(self):
         with self.assertRaises(ConfigValidationError):
             self.conf.set_many({"FETCH_INTERVAL": 300, "NOT_A_REAL_KEY": 1})
-        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 480)
+        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 120)
         self.assertEqual(get_store().hgetall(CONFIG_HASH_KEY), {})
 
     def test_success_returns_updated_and_restart(self):
@@ -255,7 +255,7 @@ class ResetTest(ConfigTestBase):
         self.conf.set_many({"FETCH_INTERVAL": 300, "MAX_FAIL_COUNT": 9})
         reset = self.conf.reset(["FETCH_INTERVAL"])
         self.assertEqual(reset, ["FETCH_INTERVAL"])
-        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 480)
+        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 120)
         self.assertEqual(self.conf.get("MAX_FAIL_COUNT"), 9)
 
     def test_reset_all_keys(self):
@@ -263,7 +263,7 @@ class ResetTest(ConfigTestBase):
         reset = self.conf.reset()
         self.assertIn("FETCH_INTERVAL", reset)
         self.assertIn("MAX_FAIL_COUNT", reset)
-        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 480)
+        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 120)
         self.assertEqual(self.conf.get("MAX_FAIL_COUNT"), 3)
         self.assertEqual(get_store().hgetall(CONFIG_HASH_KEY), {})
 
@@ -275,13 +275,13 @@ class ResetTest(ConfigTestBase):
         self.conf.set_many({"FETCH_INTERVAL": 300})
         reset = self.conf.reset("FETCH_INTERVAL")
         self.assertEqual(reset, ["FETCH_INTERVAL"])
-        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 480)
+        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 120)
 
 
 class EnvFallbackTest(ConfigTestBase):
     def test_invalid_int_env_falls_back_to_default(self):
         self._set_env("FETCH_INTERVAL", "not-an-int")
-        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 480)
+        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 120)
 
     def test_invalid_bool_env_falls_back_to_default(self):
         self._set_env("USE_PROXY", "perhaps")
@@ -296,7 +296,7 @@ class EnvFallbackTest(ConfigTestBase):
         # Redis 中被人工写坏的运行期值不应让进程崩溃，回退环境变量/默认值
         get_store().hset(CONFIG_HASH_KEY, mapping={"FETCH_INTERVAL": json.dumps("bad")})
         self.conf._invalidate_cache()
-        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 480)
+        self.assertEqual(self.conf.get("FETCH_INTERVAL"), 120)
 
     def test_snapshot_covers_schema(self):
         snapshot = self.conf.snapshot()
@@ -313,6 +313,45 @@ class EnvFallbackTest(ConfigTestBase):
         # 未知 key 应返回调用方传入的 default（P3-1 已修复）
         self.assertEqual(self.conf.get("NOT_A_REAL_KEY", "fallback"), "fallback")
         self.assertIsNone(self.conf.get("NOT_A_REAL_KEY"))
+
+
+class V34ValidatorUrlsTest(unittest.TestCase):
+    """v3.4.0：HTTP/HTTPS 校验地址列表。"""
+
+    def setUp(self):
+        self.redis = support.flush_redis()
+        self.conf = ConfigHandler()
+        self.conf._invalidate_cache()
+
+    def tearDown(self):
+        try:
+            self.conf.reset(None, updated_by="test-v34")
+        finally:
+            self.conf._invalidate_cache()
+            support.flush_redis()
+
+    def test_schema_has_check_url_lists(self):
+        keys = {item["key"]: item for item in CONFIG_SCHEMA}
+        self.assertIn("HTTP_CHECK_URLS", keys)
+        self.assertIn("HTTPS_CHECK_URLS", keys)
+
+    def test_default_lists(self):
+        http_urls = self.conf.httpCheckUrls
+        https_urls = self.conf.httpsCheckUrls
+        self.assertIsInstance(http_urls, list)
+        self.assertGreaterEqual(len(http_urls), 2)
+        self.assertTrue(all(str(url).startswith("http") for url in http_urls))
+        self.assertGreaterEqual(len(https_urls), 2)
+        self.assertTrue(all(str(url).startswith("http") for url in https_urls))
+
+    def test_set_and_validate_url_lists(self):
+        urls = ["http://www.baidu.com", "http://httpbin.org/ip"]
+        self.conf.set_many({"HTTP_CHECK_URLS": urls}, updated_by="test")
+        self.assertEqual(self.conf.httpCheckUrls, urls)
+        with self.assertRaises(ConfigError):
+            self.conf.set_many({"HTTPS_CHECK_URLS": ["ftp://bad"]}, updated_by="test")
+        with self.assertRaises(ConfigError):
+            self.conf.set_many({"HTTP_CHECK_URLS": "not-array"}, updated_by="test")
 
 
 class V31ConfigTest(ConfigTestBase):

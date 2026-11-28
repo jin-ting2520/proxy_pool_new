@@ -139,8 +139,12 @@ CONFIG_SCHEMA = [
     # ---------------- 代理校验 ----------------
     {"key": "HTTP_URL", "label": "HTTP 校验地址", "group": "validator", "type": "string",
      "description": "校验 HTTP 代理时访问的目标 URL，建议使用自己的轻量接口"},
-    {"key": "HTTPS_URL", "label": "HTTPS 校验地址", "group": "validator", "type": "string",
-     "description": "校验 HTTPS 代理时访问的目标 URL"},
+    {"key": "HTTPS_URL", "label": "HTTPS 校验地址（兼容）", "group": "validator", "type": "string",
+     "description": "旧版单地址校验；建议使用下方 HTTPS 校验地址列表"},
+    {"key": "HTTP_CHECK_URLS", "label": "HTTP 校验地址列表", "group": "validator", "type": "json",
+     "description": "JSON 数组，按顺序尝试，任一地址返回 2xx/3xx 即通过（建议 2~4 个轻量地址）"},
+    {"key": "HTTPS_CHECK_URLS", "label": "HTTPS 校验地址列表", "group": "validator", "type": "json",
+     "description": "JSON 数组，按顺序尝试，任一地址返回 2xx/3xx 即通过（建议 2~4 个轻量地址）"},
     {"key": "WORKERS_NUMBER", "label": "校验协程数", "group": "validator", "type": "int",
      "min": 1, "max": 1000, "description": "存活检测的异步协程数量，越大越快但 CPU/带宽压力越大"},
     {"key": "VERIFY_TIMEOUT", "label": "校验超时(秒)", "group": "validator", "type": "int",
@@ -280,6 +284,8 @@ _ATTRIBUTE_ALIASES = {
     "publicWriteEnabled": "PUBLIC_WRITE_ENABLED",
     "httpUrl": "HTTP_URL",
     "httpsUrl": "HTTPS_URL",
+    "httpCheckUrls": "HTTP_CHECK_URLS",
+    "httpsCheckUrls": "HTTPS_CHECK_URLS",
     "useProxy": "USE_PROXY",
     "proxies": "PROXIES",
     "workersNumber": "WORKERS_NUMBER",
@@ -481,6 +487,14 @@ class ConfigHandler(withMetaclass(Singleton)):
                         raise ConfigError("地区查询服务 type 必须是 %s 之一" % "/".join(sorted(allowed)), key)
                     if not isinstance(item.get("name") or "", str):
                         raise ConfigError("地区查询服务必须包含 name", key)
+            if key in ("HTTP_CHECK_URLS", "HTTPS_CHECK_URLS"):
+                if not isinstance(value, list) or not value:
+                    raise ConfigError("校验地址列表必须是 JSON 数组", key)
+                if len(value) > 8:
+                    raise ConfigError("校验地址列表最多 8 个", key)
+                for url in value:
+                    if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+                        raise ConfigError("校验地址必须是 http(s) 地址", key)
             if key == "ANONYMITY_URLS":
                 if not isinstance(value, list) or not value:
                     raise ConfigError("匿名检测回显接口必须是 JSON 数组", key)

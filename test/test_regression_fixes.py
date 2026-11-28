@@ -75,7 +75,7 @@ class ConfigRegressionTest(RegressionTestBase):
     def test_invalid_env_falls_back_to_default_and_source_is_default(self):
         with mock.patch.dict("os.environ", {"FETCH_INTERVAL": "not-a-number"}):
             self.conf._invalidate_cache()
-            self.assertEqual(self.conf.get("FETCH_INTERVAL"), 480)
+            self.assertEqual(self.conf.get("FETCH_INTERVAL"), 120)
             self.assertEqual(self.conf.get_source("FETCH_INTERVAL"), "default")
         self.conf._invalidate_cache()
 
