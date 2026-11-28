@@ -1208,6 +1208,7 @@
       renderUpstreamWarnings(data);
       renderStatCards(data);
       renderRecentTasks(data);
+      renderLifecycleChart();
     } catch (err) {
       if (err && err.status === 401) return;
       if (!state.overview) {
@@ -1216,6 +1217,61 @@
         toast('概览数据加载失败：' + (err.message || '未知错误'), 'error');
       }
     }
+  }
+
+  /* v3.3.0 代理生命周期大盘：组合 overview（池/本轮抓取/检测）与 charts（各源产出/状态） */
+  function lifecyclePayload() {
+    if (!state.overview || !state.chartData) return null;
+    var overview = state.overview || {};
+    var charts = state.chartData || {};
+    var pool = overview.pool || {};
+    var fetchRun = (overview.fetch || {}).last_run || {};
+    var checkRun = (overview.check || {}).last_run || {};
+    var statusList = Array.isArray(charts.source_status) ? charts.source_status : [];
+    var yieldList = Array.isArray(charts.source_yield) ? charts.source_yield : [];
+    var yieldMap = {};
+    yieldList.forEach(function (item) {
+      if (item && item.name) yieldMap[String(item.name)] = item;
+    });
+    var sources = statusList.filter(function (item) {
+      return item && item.enabled !== false;
+    }).map(function (item) {
+      var name = String(item.name || '');
+      var yieldItem = yieldMap[name] || {};
+      return {
+        name: name,
+        label: item.label || name,
+        alive: isNum(yieldItem.alive) ? toNum(yieldItem.alive) : (isNum(item.valid) ? toNum(item.valid) : 0),
+        fetched: isNum(yieldItem.fetched) ? toNum(yieldItem.fetched) : (isNum(item.count) ? toNum(item.count) : 0),
+        rate: isNum(yieldItem.rate) ? toNum(yieldItem.rate) : null,
+        statusText: sourceStatusMeta(item.status || 'unknown').text
+      };
+    });
+    var payload = {
+      range: charts.range || state.chartRange,
+      generatedAt: charts.generated_at || overview.now || '',
+      sources: sources,
+      fetched: isNum(fetchRun.fetched) ? toNum(fetchRun.fetched) : 0,
+      saved: isNum(fetchRun.saved) ? toNum(fetchRun.saved) : 0,
+      poolTotal: isNum(pool.total) ? toNum(pool.total) : 0,
+      checked: isNum(checkRun.checked) ? toNum(checkRun.checked) : 0,
+      alive: isNum(checkRun.alive) ? toNum(checkRun.alive) : 0,
+      removed: isNum(checkRun.removed) ? toNum(checkRun.removed) : 0,
+      fetchAt: fetchRun.finished_at || fetchRun.started_at || '',
+      checkAt: checkRun.finished_at || checkRun.started_at || '',
+      types: pool.types || {}
+    };
+    payload.empty = !sources.length && !payload.fetched && !payload.saved && !payload.poolTotal &&
+      !payload.checked && !payload.removed;
+    return payload;
+  }
+
+  function renderLifecycleChart() {
+    var node = el('chart-lifecycle');
+    if (!node || !window.PPCharts || typeof window.PPCharts.lifecycle !== 'function') return;
+    var payload = lifecyclePayload();
+    if (!payload) return;
+    window.PPCharts.lifecycle(node, payload);
   }
 
   function statCardHtml(options) {
@@ -1561,10 +1617,7 @@
     var typeDistribution = Array.isArray(data.type_distribution) ? data.type_distribution : [];
     var anonDistribution = Array.isArray(data.anonymous_distribution) ? data.anonymous_distribution : [];
     var regionTop = Array.isArray(data.region_top) ? data.region_top : [];
-    var sourceYield = Array.isArray(data.source_yield) ? data.source_yield : [];
     var sourceStatus = Array.isArray(data.source_status) ? data.source_status : [];
-    var fetchHistory = data.fetch_history || {};
-    var checkHistory = data.check_history || {};
     var apiTrend = data.api_trend || {};
 
     window.PPCharts.line(el('chart-pool-trend'), {
@@ -1604,46 +1657,7 @@
       yFormatter: fmtCompact
     });
 
-    window.PPCharts.stackedBar(el('chart-source-yield'), {
-      labels: sourceYield.map(function (item) { return dash(item && item.name); }),
-      series: [
-        { name: '抓取量', data: sourceYield.map(function (item) { return item && item.fetched; }) },
-        { name: '存活量', data: sourceYield.map(function (item) { return item && item.alive; }) }
-      ],
-      yFormatter: fmtCompact
-    });
-
     renderSourceStatusList(sourceStatus);
-
-    window.PPCharts.line(el('chart-fetch-history'), {
-      labels: Array.isArray(fetchHistory.labels) ? fetchHistory.labels : [],
-      series: [
-        { name: '抓取量', data: Array.isArray(fetchHistory.fetched) ? fetchHistory.fetched : [] },
-        { name: '入库量', data: Array.isArray(fetchHistory.saved) ? fetchHistory.saved : [] },
-        {
-          name: '耗时(秒)',
-          axis: 'right',
-          data: (Array.isArray(fetchHistory.duration_ms) ? fetchHistory.duration_ms : []).map(function (value) {
-            return isNum(value) ? Number(value) / 1000 : null;
-          })
-        }
-      ],
-      area: true,
-      beginAtZero: true,
-      yFormatter: fmtCompact
-    });
-
-    window.PPCharts.line(el('chart-check-history'), {
-      labels: Array.isArray(checkHistory.labels) ? checkHistory.labels : [],
-      series: [
-        { name: '检测', data: Array.isArray(checkHistory.checked) ? checkHistory.checked : [] },
-        { name: '存活', data: Array.isArray(checkHistory.alive) ? checkHistory.alive : [] },
-        { name: '移除', data: Array.isArray(checkHistory.removed) ? checkHistory.removed : [] }
-      ],
-      area: true,
-      beginAtZero: true,
-      yFormatter: fmtCompact
-    });
 
     window.PPCharts.line(el('chart-api-trend'), {
       labels: Array.isArray(apiTrend.labels) ? apiTrend.labels : [],
@@ -1656,6 +1670,7 @@
       yFormatter: fmtCompact
     });
 
+    renderLifecycleChart();
     drawStatCharts();
   }
 

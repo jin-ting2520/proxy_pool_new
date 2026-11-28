@@ -609,6 +609,8 @@ select option { background: #101a2f; color: var(--text); }
 .chart-box { position: relative; width: 100%; height: 250px; }
 .chart-box.chart-lg { height: 300px; }
 .chart-box.chart-sm { height: 170px; }
+/* v3.3.0 代理生命周期大盘（canvas 自适应宽度，固定视觉高度） */
+.chart-box.chart-lifecycle { height: 460px; }
 .chart-box:empty {
   display: flex;
   align-items: center;
@@ -1354,6 +1356,7 @@ th.sortable.sort-asc .sort-arrow, th.sortable.sort-desc .sort-arrow { opacity: 1
   .dash-grid { grid-template-columns: minmax(0, 1fr); gap: 11px; }
   .chart-box { height: 215px; }
   .chart-box.chart-lg { height: 230px; }
+  .chart-box.chart-lifecycle { height: 420px; }
   .dash-grid .status-list, .dash-grid .task-list { max-height: 340px; }
   .logs-layout { grid-template-columns: minmax(0, 1fr); }
   .log-files { max-height: 168px; }
