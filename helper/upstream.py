@@ -23,8 +23,9 @@ urllib3.disable_warnings()
 CACHE_KEY = "proxy_pool:upstream:health"
 CACHE_TTL = 60
 PROBE_URLS = (
+    # GitHub raw 通常经上游代理最快（实测 0.4~0.7s），httpbin 作为备用
+    "https://raw.githubusercontent.com/lionsoul2014/ip2region/master/README.md",
     "http://httpbin.org/ip",
-    "http://ip-api.com/line/?fields=query",
 )
 
 
@@ -63,7 +64,7 @@ def _write_cache(data):
         pass
 
 
-def check_upstream(force=False, timeout=6):
+def check_upstream(force=False, timeout=5):
     """探测上游代理是否可用（Redis 缓存 60 秒；禁用代理时直接返回可用）。"""
     conf = ConfigHandler()
     try:
