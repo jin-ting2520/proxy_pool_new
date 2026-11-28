@@ -397,6 +397,14 @@ def api_overview():
     except Exception:
         source_check_status = {}
 
+    upstream_status = {}
+    try:
+        from helper.upstream import check_upstream
+        upstream_status = check_upstream()
+    except Exception as exc:
+        logger.warning("读取上游代理健康状态失败: %s", exc)
+        upstream_status = {}
+
     alive_rate = round(total / fetched_total * 100, 2) if fetched_total else 0.0
     data = {
         "version": VERSION,
@@ -433,6 +441,7 @@ def api_overview():
             "errors_1h": api_totals.get("errors_1h", 0),
             "top_endpoints": api_totals.get("top_endpoints", []),
         },
+        "upstream": upstream_status,
         "tasks": _recent_tasks(limit=10),
         "fetch": {"last_run": last_fetch, "next_run": _next_run("proxy_fetch")},
         "check": {"last_run": last_check, "next_run": _next_run("proxy_check")},

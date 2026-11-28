@@ -33,6 +33,7 @@ from datetime import datetime
 from db.kvStore import get_store
 from handler.configHandler import ConfigHandler
 from handler.sourceHandler import SourceError, SourceHandler
+from helper.upstream import check_upstream
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +139,14 @@ class SourceChecker(object):
         record = handler.get_source(name)
         if not record:
             raise SourceError("抓取源不存在: %s" % name, code="source_not_found")
+        # 上游代理本身不可用时：需要代理的源无法判断有效性，标记 degraded（不计入失败/自动禁用）
+        if record.get("use_proxy", True):
+            upstream = check_upstream()
+            if upstream.get("enabled") and not upstream.get("ok"):
+                result = self._build_result(
+                    name, record, "degraded", 0, 0, 0,
+                    "上游代理不可用，已跳过检测（%s）" % (upstream.get("error") or "连接失败"), [])
+                return self._record(name, record, result, trigger)
         try:
             fetcher = handler.resolve_fetcher(name)
         except SourceError as exc:

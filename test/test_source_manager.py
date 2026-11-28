@@ -268,6 +268,40 @@ class PerSourceFetchResolveTest(SourceManagerTestBase):
         self.assertEqual(fetcher._resolve_sources(["no_such_source"]), [])
         self.assertIn("ip89", fetcher._resolve_sources())
 
+    def test_fetch_skips_proxy_sources_when_upstream_down(self):
+        from unittest import mock
+        from helper.fetch import Fetcher
+        fetcher = Fetcher()
+        started = []
+
+        class FakeThread(object):
+            def __init__(self, name, *args, **kwargs):
+                started.append(name)
+                self.fetch_source = name
+
+            def start(self):
+                pass
+
+            def join(self, timeout=None):
+                pass
+
+            def is_alive(self):
+                return False
+
+        with mock.patch("helper.fetch.check_upstream",
+                        return_value={"enabled": True, "ok": False, "error": "HTTP 502"}), \
+                mock.patch("helper.fetch._ThreadFetcher", new=FakeThread), \
+                mock.patch.object(Fetcher, "_pool_size") as pool_size:
+            list(fetcher.run())
+        # 直连国内源继续抓取；需要代理的国外源跳过
+        self.assertIn("ip89", started)
+        self.assertIn("qiyunip", started)
+        self.assertNotIn("geonode", started)
+        self.assertNotIn("proxyListOrg", started)
+        # 上游不可用导致的不完整抓取不能覆盖全局累计抓取计数
+        self.assertFalse(any("save_counter" in call.kwargs
+                             for call in pool_size.call_args_list))
+
     def test_partial_fetch_skips_global_counter(self):
         from unittest import mock
         from helper.fetch import Fetcher
@@ -284,6 +318,20 @@ class PerSourceFetchResolveTest(SourceManagerTestBase):
             list(fetcher.run())
             self.assertTrue(any("save_counter" in call.kwargs
                                 for call in pool_size.call_args_list))
+
+
+class UpstreamDegradedTest(SourceManagerTestBase):
+    def test_check_source_degraded_when_upstream_down(self):
+        from unittest import mock
+        from helper.sourceChecker import SourceChecker
+        with mock.patch("helper.sourceChecker.check_upstream",
+                        return_value={"enabled": True, "ok": False, "error": "HTTP 502"}):
+            result = SourceChecker().check_source("geonode")
+        self.assertEqual(result["status"], "degraded")
+        self.assertEqual(result["count"], 0)
+        self.assertIn("上游代理不可用", result["error"])
+        # degraded 不应累计连续失败次数（避免上游故障时把源自动禁用）
+        self.assertEqual(int(result.get("consecutive_failures") or 0), 0)
 
 
 class BuiltinEditTest(SourceManagerTestBase):

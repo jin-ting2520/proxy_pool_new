@@ -26,6 +26,7 @@ from collections import Counter
 from datetime import datetime
 
 from helper.proxy import Proxy
+from helper.upstream import check_upstream
 from helper.check import DoValidator
 from handler.logHandler import LogHandler
 from handler.proxyHandler import ProxyHandler
@@ -138,6 +139,23 @@ class Fetcher(object):
         proxy_total = Counter()
         source_list = self._resolve_sources(sources)
 
+        # 上游代理不可用时跳过需要代理的源（国外源直连不通），避免整轮抓取无意义失败
+        upstream_skipped = []
+        upstream = check_upstream()
+        if upstream.get("enabled") and not upstream.get("ok"):
+            kept = []
+            for name in source_list:
+                record = self.source_handler.get_source(name) or {}
+                if record.get("use_proxy", True):
+                    upstream_skipped.append(name)
+                else:
+                    kept.append(name)
+            if upstream_skipped:
+                self.log.warning("ProxyFetch : 上游代理不可用（%s），跳过 %s 个需要代理的源: %s",
+                                 upstream.get("error") or "连接失败", len(upstream_skipped),
+                                 ", ".join(upstream_skipped))
+            source_list = kept
+
         self.log.info("ProxyFetch : start, %s sources enabled%s", len(source_list),
                       " (requested: %s)" % ", ".join(sources) if sources else "")
         threads = []
@@ -163,10 +181,10 @@ class Fetcher(object):
         self.log.info("ProxyFetch : fetched %s proxies (raw)", fetched_total)
 
         # 兼容旧的统计接口（/count 中的总抓取数）
-        # 按源抓取（sources 指定）是局部任务，不能用它覆盖全局「累计抓取」计数
-        if sources:
+        # 按源抓取（sources 指定）或上游不可用导致部分源跳过时，不能用部分结果覆盖全局「累计抓取」计数
+        if sources or upstream_skipped:
             self.log.info("ProxyFetch : partial fetch (%s), 保留全局累计抓取计数",
-                          ", ".join(str(item) for item in sources))
+                          ", ".join(str(item) for item in (sources or upstream_skipped)))
         else:
             try:
                 self._pool_size(save_counter=proxy_total)

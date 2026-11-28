@@ -205,6 +205,7 @@
             </div>
             <div class="card">
               <div class="card-head"><h3>抓取源状态</h3><span class="card-sub">最近检测结果</span></div>
+              <div class="upstream-warn hidden" id="upstream-warn-dashboard" role="alert"></div>
               <div class="status-list" id="source-status-list"></div>
             </div>
             <div class="card">
@@ -251,6 +252,7 @@
               <button type="button" class="btn btn-primary" id="btn-source-add">+ 新增源</button>
             </div>
           </div>
+          <div class="upstream-warn hidden" id="upstream-warn-sources" role="alert"></div>
           <div class="progress-bar hidden" id="source-check-progress">
             <div class="progress-track"><div class="progress-inner" id="source-check-bar"></div></div>
             <span class="progress-text" id="source-check-text">检测中…</span>

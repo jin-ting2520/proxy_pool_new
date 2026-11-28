@@ -272,7 +272,8 @@ class OverviewTest(AdminApiTestBase):
         self.login()
         data = self.api("/admin/api/overview")["data"]
         for field in ("version", "now", "pool", "sources", "scheduler", "server",
-                      "redis", "system", "api", "fetch", "check", "source_check", "tasks"):
+                      "redis", "system", "api", "fetch", "check", "source_check",
+                      "tasks", "upstream"):
             self.assertIn(field, data)
         self.assertEqual(data["version"], APP_VERSION)
         self.assertRegex(data["now"], TIME_RE)
@@ -294,6 +295,15 @@ class OverviewTest(AdminApiTestBase):
         self.assertIn("sources", data)
         self.assertEqual(data["sources"]["total"], BUILTIN_COUNT)
         self.assertEqual(data["sources"]["builtin"], BUILTIN_COUNT)
+
+    def test_overview_upstream_status(self):
+        self.login()
+        with mock.patch("helper.upstream.check_upstream",
+                        return_value={"enabled": True, "ok": False,
+                                      "error": "上游代理不可用: HTTP 502"}):
+            data = self.api("/admin/api/overview")["data"]
+        self.assertFalse(data["upstream"]["ok"])
+        self.assertIn("上游代理不可用", data["upstream"]["error"])
 
     def test_overview_reflects_pool_and_stats(self):
         self.seed_proxy("1.2.3.4:8080", proxy_type=["http", "httptohttps"],

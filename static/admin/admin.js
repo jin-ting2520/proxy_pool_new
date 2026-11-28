@@ -329,6 +329,51 @@
     return SOURCE_TRIGGER_LABELS[key] || key;
   }
 
+  /* v3.2.3 上游代理不可用警告（overview.upstream：enabled=true 且 ok=false 时展示） */
+  var UPSTREAM_WARNING_TEXT = '⚠ 上游代理不可用：需要代理的国外源将暂时跳过（状态显示为「降级」，不计入失败），上游恢复后自动继续';
+
+  function upstreamWarningText(upstream) {
+    if (!upstream || typeof upstream !== 'object') return '';
+    if (!upstream.enabled || upstream.ok) return '';
+    return UPSTREAM_WARNING_TEXT;
+  }
+
+  function renderUpstreamWarnings(data) {
+    var upstream;
+    if (data && data.upstream !== undefined) upstream = data.upstream;
+    else upstream = state.overview ? state.overview.upstream : null;
+    var text = upstreamWarningText(upstream);
+    ['upstream-warn-sources', 'upstream-warn-dashboard'].forEach(function (id) {
+      var node = el(id);
+      if (!node) return;
+      node.textContent = text;
+      node.classList.toggle('hidden', !text);
+      if (text) {
+        var detail = [];
+        if (upstream.checked_at) detail.push('检测于 ' + upstream.checked_at);
+        var latency = toNum(upstream.latency_ms);
+        if (isFinite(latency)) detail.push('延迟 ' + fmtNum(latency) + ' ms');
+        if (upstream.error) detail.push(String(upstream.error));
+        node.setAttribute('title', detail.join(' · '));
+      } else {
+        node.removeAttribute('title');
+      }
+    });
+  }
+
+  /* 抓取源页无 overview 轮询：进入时及每 30s 静默刷新上游状态 */
+  async function refreshUpstreamStatus() {
+    renderUpstreamWarnings(state.overview || {});
+    try {
+      var result = await api('/overview', { silent: true });
+      var data = result.data || {};
+      state.overview = data;
+      renderUpstreamWarnings(data);
+    } catch (err) {
+      /* 静默失败：保持上一次状态，不影响抓取源表格 */
+    }
+  }
+
   function anonLabel(value) {
     var key = String(value);
     return ANON_LABELS[key] !== undefined ? ANON_LABELS[key] : dash(value);
@@ -1160,6 +1205,7 @@
       state.overview = data;
       if (data.version) setVersion(data.version);
       reconcileActionTasks(data.tasks);
+      renderUpstreamWarnings(data);
       renderStatCards(data);
       renderRecentTasks(data);
     } catch (err) {
@@ -1635,6 +1681,8 @@
   function enterSources() {
     loadSources();
     pollSourceCheckOnce();
+    refreshUpstreamStatus();
+    addPoller('sources:upstream', refreshUpstreamStatus, 30000);
   }
 
   function leaveSources() {
@@ -2998,9 +3046,11 @@
         if (text) names.push(text);
       });
     }
-    if (!names.length) return '<td>--</td>';
+    if (!names.length) return '<td class="proxy-source-cell">--</td>';
     var labels = names.map(function (name) { return labelMap[name] || name; });
-    return '<td title="' + esc(names.join(' / ')) + '">' + esc(labels.join(' / ')) + '</td>';
+    var fullText = names.join(' / ');
+    return '<td class="proxy-source-cell" title="' + esc(fullText) + '">' +
+      '<span class="proxy-source-text" title="' + esc(fullText) + '">' + esc(labels.join(' / ')) + '</span></td>';
   }
 
   function proxyRowHtml(item, labelMap) {
