@@ -1426,22 +1426,34 @@
     return number >= 10000 ? compactNumber(number) : String(number);
   }
 
+  /* tooltip 中使用完整千分位数字，避免大数被紧凑格式隐藏细节 */
+  function lifeFull(value) {
+    var number = lifeNumber(value);
+    try { return number.toLocaleString('zh-CN'); } catch (err) { return String(number); }
+  }
+
   function lifeTargetFromOpts(opts) {
     var sources = Array.isArray(opts.sources) ? opts.sources : [];
     var sourceMap = {};
     sources.forEach(function (item, index) {
       if (!item) return;
       var key = String(item.name === null || item.name === undefined ? '#' + index : item.name);
-      sourceMap[key] = { alive: lifeNumber(item.alive), fetched: lifeNumber(item.fetched) };
+      sourceMap[key] = {
+        alive: lifeNumber(item.alive),
+        fetchAll: lifeNumber(item.fetchAll)
+      };
     });
     return {
       values: {
+        fetchedTotal: lifeNumber(opts.fetchedTotal),
+        poolTotal: lifeNumber(opts.poolTotal),
+        validTotal: lifeNumber(opts.validTotal),
+        invalidTotal: lifeNumber(opts.invalidTotal),
+        removed: lifeNumber(opts.removed),
         fetched: lifeNumber(opts.fetched),
         saved: lifeNumber(opts.saved),
-        poolTotal: lifeNumber(opts.poolTotal),
         checked: lifeNumber(opts.checked),
-        alive: lifeNumber(opts.alive),
-        removed: lifeNumber(opts.removed)
+        alive: lifeNumber(opts.alive)
       },
       sources: sourceMap
     };
@@ -1471,12 +1483,12 @@
     Object.keys(to.sources).forEach(function (key) {
       var start = (from.sources && from.sources[key]) || {};
       var end = to.sources[key];
-      var startAlive = lifeNumber(start.alive);
-      var startFetched = lifeNumber(start.fetched);
-      shown.sources[key] = {
-        alive: Math.round(startAlive + (end.alive - startAlive) * eased),
-        fetched: Math.round(startFetched + (end.fetched - startFetched) * eased)
-      };
+      var startValues = {};
+      Object.keys(end).forEach(function (field) {
+        var startValue = lifeNumber(start[field]);
+        startValues[field] = Math.round(startValue + (end[field] - startValue) * eased);
+      });
+      shown.sources[key] = startValues;
     });
     inst._lifeShown = shown;
     return { values: shown.values, sources: shown.sources, reduce: reduce, time: now / 1000 };
@@ -1524,24 +1536,18 @@
     var angle = Math.atan2(tip.y - before.y, tip.x - before.x);
     lifeArrowHead(ctx, tip.x, tip.y, angle, colorWithAlpha(color, active ? 0.95 : 0.6), active ? 7 : 5.5);
     if (!reduce) {
-      for (var i = 0; i < 2; i += 1) {
-        var t = ((time * (options.speed || 0.22) + (options.phase || 0) + i * 0.5) % 1);
+      var particleCount = clamp(Math.floor(options.particles || 2), 1, 6);
+      for (var i = 0; i < particleCount; i += 1) {
+        var t = ((time * (options.speed || 0.22) + (options.phase || 0) + i / particleCount) % 1);
         if (t < 0.03 || t > 0.96) continue;
         var point = lifeQuadPoint(from, control, to, t);
         ctx.fillStyle = colorWithAlpha(color, 0.85);
         ctx.beginPath();
-        ctx.arc(point.x, point.y, 2, 0, Math.PI * 2);
+        ctx.arc(point.x, point.y, particleCount > 3 ? 1.6 : 2, 0, Math.PI * 2);
         ctx.fill();
       }
     }
     ctx.restore();
-  }
-
-  function lifeTooltip(opts, name, alive, fetched) {
-    return tooltipHtml(String(name), [
-      { name: '抓取量', color: '#3ddc97', value: lifeFormat(fetched) },
-      { name: '产出存活', color: '#22d3ee', value: lifeFormat(alive) }
-    ]);
   }
 
   function renderLifecycle(inst) {
@@ -1552,8 +1558,8 @@
     var W = inst.w;
     var H = inst.h;
     var sources = Array.isArray(opts.sources) ? opts.sources : [];
-    var hasCounts = !!(lifeNumber(opts.fetched) || lifeNumber(opts.saved) ||
-      lifeNumber(opts.poolTotal) || lifeNumber(opts.checked) || lifeNumber(opts.removed));
+    var hasCounts = !!(lifeNumber(opts.fetchedTotal) || lifeNumber(opts.poolTotal) ||
+      lifeNumber(opts.invalidTotal) || lifeNumber(opts.removed) || lifeNumber(opts.fetched));
     if (opts.empty || (!sources.length && !hasCounts)) {
       inst.hits = [];
       inst.hitTest = null;
@@ -1569,16 +1575,17 @@
     var compact = W < 640;
     var padX = 12;
     var legendItems = [
-      { name: '绿色 = 源产出有效代理', color: '#3ddc97' },
-      { name: '青色 = 存活代理池', color: '#22d3ee' },
-      { name: '灰色 = 失效代理', color: '#94a3b8' },
-      { name: '箭头 = 代理流转 / 清除', color: '#ffb547' }
+      { name: '顶部 = 各源抓取全部代理', color: '#3ddc97' },
+      { name: '中心 = 所有抓取代理', color: '#22d3ee' },
+      { name: '绿色 = 各源有效代理', color: '#3ddc97' },
+      { name: '灰色 = 无效 / 失效', color: '#94a3b8' },
+      { name: '箭头 = 流转 / 清除', color: '#ffb547' }
     ];
     var legend = measureLegend(ctx, legendItems, W - padX * 2);
     var legendH = legend ? legend.height : 0;
     var legendTop = H - legendH - 6;
 
-    /* ---------- 顶部：所有启用源小卡片（最多两行，超出折叠为 +N） ---------- */
+    /* ---------- 顶部：启用源小卡片（显示全部抓取数 + 有效数，最多两行） ---------- */
     var cardH = 44;
     var cardGap = 8;
     var cardW = clamp(Math.floor((W - padX * 2 - cardGap * 3) / 4), 88, 126);
@@ -1593,18 +1600,18 @@
     var gridLeft = Math.max(padX, (W - gridWidth) / 2);
     var cardsTop = 8;
     var cardsBottom = cardsTop + rows * cardH + (rows - 1) * cardGap;
-    var maxAlive = 1;
+    var maxFetchAll = 1;
     displaySources.forEach(function (item) {
       var key = String(item.name === null || item.name === undefined ? '' : item.name);
-      var shown = state.sources[key] || { alive: 0 };
-      maxAlive = Math.max(maxAlive, shown.alive || 0, lifeNumber(item.alive));
+      var shown = state.sources[key] || {};
+      maxFetchAll = Math.max(maxFetchAll, lifeNumber(shown.fetchAll), lifeNumber(item.fetchAll));
     });
     var cardRects = [];
     var sourceFlows = [];
     displaySources.forEach(function (item, index) {
       var key = String(item.name === null || item.name === undefined ? '#' + index : item.name);
       var label = String(item.label || item.name || key);
-      var shown = state.sources[key] || { alive: 0, fetched: 0 };
+      var shown = state.sources[key] || { alive: 0, fetchAll: 0 };
       var column = index % columns;
       var row = Math.floor(index / columns);
       var x = gridLeft + column * (cardW + cardGap);
@@ -1622,15 +1629,14 @@
       ctx.fillStyle = t.textStrong;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(truncateText(ctx, label, cardW - 16), x + 8, y + 12);
+      ctx.fillText(truncateText(ctx, label, cardW - 16), x + 8, y + 11);
       setFont(ctx, 10);
+      ctx.fillStyle = '#9ff0c8';
+      ctx.fillText('抓取 ' + lifeFormat(shown.fetchAll), x + 8, y + 25);
       ctx.fillStyle = '#3ddc97';
-      ctx.fillText('有效 ' + lifeFormat(shown.alive), x + 8, y + 26);
-      ctx.fillStyle = t.text;
       ctx.textAlign = 'right';
-      var fetchedText = '抓取 ' + lifeFormat(shown.fetched);
-      ctx.fillText(truncateText(ctx, fetchedText, cardW - 62), x + cardW - 8, y + 26);
-      var ratio = clamp((shown.alive || 0) / maxAlive, 0, 1);
+      ctx.fillText('有效 ' + lifeFormat(shown.alive), x + cardW - 8, y + 25);
+      var ratio = clamp((lifeNumber(item.fetchAll) || 0) / maxFetchAll, 0, 1);
       roundRect(ctx, x + 8, y + cardH - 8, cardW - 16, 3, 1.5);
       ctx.fillStyle = colorWithAlpha('#3ddc97', 0.18);
       ctx.fill();
@@ -1640,13 +1646,19 @@
         ctx.fill();
       }
       ctx.restore();
-      var tooltip = lifeTooltip(opts, label, shown.alive, shown.fetched);
-      cardRects.push({ key: keyName, x: x, y: y, w: cardW, h: cardH, html: tooltip });
-      sourceFlows.push({
-        from: { x: x + cardW / 2, y: y + cardH },
+      cardRects.push({
         key: keyName,
-        label: label
+        x: x,
+        y: y,
+        w: cardW,
+        h: cardH,
+        html: tooltipHtml(label, [
+          { name: '全部抓取', color: '#3ddc97', value: lifeFull(shown.fetchAll) },
+          { name: '当前有效', color: '#22d3ee', value: lifeFull(shown.alive) },
+          { name: '检测状态', color: '#ffb547', value: String(item.statusText || '--') }
+        ])
       });
+      sourceFlows.push({ from: { x: x + cardW / 2, y: y + cardH }, key: keyName, fetchAll: lifeNumber(shown.fetchAll) });
     });
     if (overflow > 0) {
       var overflowIndex = displaySources.length;
@@ -1670,44 +1682,114 @@
       ctx.restore();
     }
 
-    /* ---------- 中央存活池 / 失效池 / 清除出口布局 ---------- */
-    var centerTop = cardsBottom + 18;
+    /* ---------- 中央「所有抓取代理池」布局 ---------- */
+    var centerTop = cardsBottom + 16;
     var centerBottom = legendTop - 6;
-    var areaH = Math.max(150, centerBottom - centerTop);
-    var poolCx = compact ? W / 2 : Math.max(padX + 130, W * 0.40);
-    var poolRy = Math.max(48, Math.min(78, areaH * (compact ? 0.17 : 0.25)));
-    var poolRx = Math.max(56, Math.min(compact ? W * 0.27 : W * 0.13, 112));
-    var poolCy = centerTop + areaH * (compact ? 0.26 : 0.47);
-    if (poolCy - poolRy < centerTop) poolCy = centerTop + poolRy;
-    var invalidW = compact ? Math.min(170, W - 2 * padX) : 124;
-    var invalidH = compact ? 50 : 66;
+    var areaH = Math.max(170, centerBottom - centerTop);
+    var poolCx = compact ? W / 2 : Math.max(padX + 150, W * 0.38);
+    var poolRy = Math.max(46, Math.min(compact ? 50 : 66, areaH * 0.20));
+    var poolRx = Math.max(56, Math.min(compact ? W * 0.24 : W * 0.115, 100));
+    var ringRx = compact ? 0 : poolRx + 92;
+    var ringRy = compact ? 0 : poolRy + 54;
+    var poolCy;
+    if (compact) {
+      poolCy = centerTop + Math.min(areaH * 0.30, 96);
+    } else {
+      poolCy = centerTop + Math.min(areaH * 0.40, legendTop - centerTop - ringRy - 42);
+    }
+    if (poolCy - poolRy < centerTop + 26) poolCy = centerTop + poolRy + 26;
+
+    /* 绿色小池数据：按有效数排序，取前 N 个，剩余聚合为「其他」 */
+    var greenSourceList = sources.map(function (item) {
+      var key = String(item.name === null || item.name === undefined ? '' : item.name);
+      var shown = state.sources[key] || {};
+      return {
+        key: 'green:' + key,
+        name: key,
+        label: String(item.label || item.name || key),
+        alive: lifeNumber(shown.alive)
+      };
+    }).filter(function (item) { return item.alive > 0; });
+    greenSourceList.sort(function (a, b) { return b.alive - a.alive; });
+    var maxGreen = compact ? 6 : 9;
+    var greenItems = greenSourceList.slice(0, greenSourceList.length > maxGreen ? maxGreen - 1 : maxGreen);
+    if (greenSourceList.length > greenItems.length) {
+      var rest = greenSourceList.slice(greenItems.length);
+      var restAlive = 0;
+      rest.forEach(function (item) { restAlive += item.alive; });
+      greenItems.push({ key: 'green:__other', name: '__other', label: '其他源', alive: restAlive });
+    }
+    var greenPillW = compact ? 62 : 68;
+    var greenPillH = compact ? 26 : 28;
+    var greenRects = [];
+    if (greenItems.length) {
+      if (compact) {
+        var perRow = Math.max(2, Math.floor((W - padX * 2 + 8) / (greenPillW + 8)));
+        greenItems.forEach(function (item, index) {
+          var row = Math.floor(index / perRow);
+          var col = index % perRow;
+          var rowCount = Math.min(perRow, greenItems.length - row * perRow);
+          var rowWidth = rowCount * greenPillW + (rowCount - 1) * 8;
+          var x = (W - rowWidth) / 2 + col * (greenPillW + 8);
+          var y = poolCy + poolRy + 20 + row * (greenPillH + 8);
+          greenRects.push({ item: item, x: x, y: y, w: greenPillW, h: greenPillH, cx: x + greenPillW / 2, cy: y + greenPillH / 2 });
+        });
+      } else {
+        var startAngle = Math.PI * 0.96;
+        var endAngle = Math.PI * 0.04;
+        var span = startAngle - endAngle;
+        greenItems.forEach(function (item, index) {
+          var angle = greenItems.length <= 1 ? Math.PI / 2 : startAngle - span * (index / (greenItems.length - 1));
+          var cx = poolCx + ringRx * Math.cos(angle);
+          var cy = poolCy + ringRy * Math.sin(angle);
+          greenRects.push({
+            item: item,
+            x: cx - greenPillW / 2,
+            y: cy - greenPillH / 2,
+            w: greenPillW,
+            h: greenPillH,
+            cx: cx,
+            cy: cy
+          });
+        });
+      }
+    }
+    var greenBottom = poolCy + poolRy;
+    greenRects.forEach(function (item) { greenBottom = Math.max(greenBottom, item.y + item.h); });
+
+    /* ---------- 灰色无效/失效池 与 清除出口 ---------- */
+    var invalidW = compact ? Math.min(190, W - 2 * padX) : 128;
+    var invalidH = compact ? 48 : 64;
     var invalidX;
     var invalidY;
     if (compact) {
       invalidX = (W - invalidW) / 2;
-      invalidY = poolCy + poolRy + 24;
+      invalidY = greenBottom + 18;
     } else {
       invalidX = W - padX - invalidW;
-      invalidY = poolCy - invalidH / 2 + 6;
+      invalidY = poolCy - invalidH / 2;
     }
-    if (invalidY < cardsBottom + 8) invalidY = cardsBottom + 8;
-    var clearR = compact ? 20 : 22;
+    if (invalidY < cardsBottom + 10) invalidY = cardsBottom + 10;
+    var clearR = compact ? 18 : 21;
     var clearX = invalidX + invalidW / 2;
-    var clearY = invalidY + invalidH + (compact ? 34 : 38);
-    if (clearY + clearR > legendTop - 2) clearY = legendTop - clearR - 2;
+    var clearY = invalidY + invalidH + (compact ? 30 : 34);
+    if (clearY + clearR > legendTop - 2) {
+      clearY = legendTop - clearR - 2;
+      if (invalidY + invalidH > clearY - clearR - 8) invalidY = Math.max(cardsBottom + 10, clearY - clearR - 8 - invalidH);
+    }
 
     var poolHover = hoverKey === 'pool';
     var invalidHover = hoverKey === 'invalid';
     var clearHover = hoverKey === 'clear';
 
-    /* ---------- 源 → 中央池：汇聚绿线 + 流动粒子 ---------- */
+    /* ---------- 源抓取 → 中央池（绿色，粒子密度随抓取量增加） ---------- */
     sourceFlows.forEach(function (flow, index) {
       var frac = sourceFlows.length <= 1 ? 0.5 : index / (sourceFlows.length - 1);
-      var endX = poolCx + (frac - 0.5) * poolRx * 1.35;
+      var endX = poolCx + (frac - 0.5) * poolRx * 1.3;
       var offX = clamp((endX - poolCx) / poolRx, -1, 1);
       var end = {
         x: endX,
-        y: poolCy - poolRy * Math.sqrt(Math.max(0, 1 - offX * offX)) + 5
+        y: poolCy - poolRy * Math.sqrt(Math.max(0, 1 - offX * offX)) + 4
       };
       lifeFlow(ctx, {
         from: flow.from,
@@ -1715,14 +1797,15 @@
         control: { x: (flow.from.x + end.x) / 2, y: flow.from.y + (end.y - flow.from.y) * 0.45 },
         color: '#3ddc97',
         time: time,
-        phase: index * 0.13,
+        phase: index * 0.11,
         reduce: reduce,
         active: hoverKey === flow.key,
-        speed: 0.24
+        speed: 0.22,
+        particles: 2 + Math.min(3, Math.floor(flow.fetchAll / 500))
       });
     });
 
-    /* ---------- 中央存活池（呼吸脉冲） ---------- */
+    /* ---------- 中央「所有抓取代理池」（呼吸） ---------- */
     var pulse = reduce ? 0 : (Math.sin(time * 1.7) * 0.5 + 0.5);
     ctx.save();
     var glow = ctx.createRadialGradient(poolCx, poolCy, 4, poolCx, poolCy, poolRx * (1.25 + pulse * 0.18));
@@ -1747,62 +1830,88 @@
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    setFont(ctx, 11);
-    ctx.fillStyle = colorWithAlpha(t.textStrong, 0.72);
-    ctx.fillText('存活代理池', poolCx, poolCy - poolRy * 0.42);
-    setFont(ctx, Math.round(clamp(poolRx * 0.40, 20, 32)), '700');
-    ctx.fillStyle = t.textStrong;
-    ctx.fillText(lifeFormat(v.poolTotal), poolCx, poolCy - poolRy * 0.02);
     setFont(ctx, 10.5);
-    ctx.fillStyle = t.text;
-    ctx.fillText('当前存活 · 类型 ' + Object.keys(opts.types || {}).length + ' 种', poolCx, poolCy + poolRy * 0.44);
+    ctx.fillStyle = colorWithAlpha(t.textStrong, 0.72);
+    ctx.fillText('所有抓取代理', poolCx, poolCy - poolRy * 0.46);
+    setFont(ctx, Math.round(clamp(poolRx * 0.38, 18, 30)), '700');
+    ctx.fillStyle = t.textStrong;
+    ctx.fillText(lifeFormat(v.fetchedTotal), poolCx, poolCy - poolRy * 0.04);
+    setFont(ctx, 10);
+    ctx.fillStyle = '#9ff0c8';
+    ctx.fillText('当前存活 ' + lifeFormat(v.poolTotal), poolCx, poolCy + poolRy * 0.40);
+    setFont(ctx, 9.5);
+    ctx.fillStyle = t.empty;
+    ctx.fillText('类型 ' + Object.keys(opts.types || {}).length + ' 种', poolCx, poolCy + poolRy * 0.70);
     ctx.restore();
 
-    /* ---------- 本轮抓取/格式有效计数（池子上方） ---------- */
-    var batchY = Math.max(centerTop + 10, poolCy - poolRy - (compact ? 28 : 40));
-    var batchW = Math.min(W - padX * 2, 330);
-    var batchX = poolCx - batchW / 2;
-    if (batchX < padX) batchX = padX;
-    if (batchX + batchW > W - padX) batchX = W - padX - batchW;
-    ctx.save();
-    roundRect(ctx, batchX, batchY - 13, batchW, 26, 8);
-    ctx.fillStyle = colorWithAlpha('#3ddc97', 0.10);
-    ctx.fill();
-    ctx.strokeStyle = colorWithAlpha('#3ddc97', 0.35);
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    setFont(ctx, 11);
-    ctx.fillStyle = '#9ff0c8';
-    ctx.fillText('本轮抓取 ' + lifeFormat(v.fetched) + '  ·  格式有效 ' + lifeFormat(v.saved), batchX + batchW / 2, batchY);
-    ctx.restore();
-    lifeFlow(ctx, {
-      from: { x: poolCx, y: batchY + 13 },
-      to: { x: poolCx, y: poolCy - poolRy * 0.92 },
-      control: { x: poolCx, y: (batchY + poolCy - poolRy) / 2 },
-      color: '#3ddc97',
-      time: time,
-      phase: 0.4,
-      reduce: reduce,
-      active: false,
-      speed: 0.3
+    /* ---------- 最近一轮抓取统计（中央池上方，若空间允许） ---------- */
+    var batchY = poolCy - poolRy - 30;
+    if (batchY > centerTop + 6) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      setFont(ctx, 10);
+      ctx.fillStyle = colorWithAlpha(t.textStrong, 0.6);
+      ctx.fillText('最近一轮抓取 ' + lifeFormat(v.fetched) + ' · 格式有效 ' + lifeFormat(v.saved), poolCx, batchY);
+      ctx.restore();
+    }
+
+    /* ---------- 中央池 → 各源绿色有效池（绿色粒子） ---------- */
+    greenRects.forEach(function (rect, index) {
+      var active = hoverKey === rect.item.key;
+      /* 小型绿色池 */
+      ctx.save();
+      roundRect(ctx, rect.x, rect.y, rect.w, rect.h, rect.h / 2);
+      ctx.fillStyle = active ? colorWithAlpha('#3ddc97', 0.28) : colorWithAlpha('#3ddc97', 0.14);
+      ctx.fill();
+      ctx.strokeStyle = colorWithAlpha('#3ddc97', active ? 0.95 : 0.55);
+      ctx.lineWidth = active ? 1.6 : 1;
+      ctx.stroke();
+      setFont(ctx, 9.5, '600');
+      ctx.fillStyle = t.textStrong;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(truncateText(ctx, rect.item.label, rect.w - 34), rect.x + 8, rect.cy);
+      setFont(ctx, 10.5, '700');
+      ctx.fillStyle = '#9ff0c8';
+      ctx.textAlign = 'right';
+      ctx.fillText(lifeFormat(rect.item.alive), rect.x + rect.w - 8, rect.cy);
+      ctx.restore();
+      /* 中央池 → 绿色池 连线/粒子 */
+      var dx = rect.cx - poolCx;
+      var dy = rect.cy - poolCy;
+      var dist = Math.sqrt(dx * dx + dy * dy) || 1;
+      var start = {
+        x: poolCx + (dx / dist) * poolRx * 0.92,
+        y: poolCy + (dy / dist) * poolRy * 0.92
+      };
+      lifeFlow(ctx, {
+        from: start,
+        to: { x: rect.cx, y: rect.cy },
+        control: { x: (start.x + rect.cx) / 2 + dx * 0.08, y: (start.y + rect.cy) / 2 + dy * 0.08 },
+        color: '#3ddc97',
+        time: time,
+        phase: index * 0.19,
+        reduce: reduce,
+        active: active,
+        speed: 0.3,
+        particles: 2
+      });
     });
 
-    /* ---------- 中央池 → 失效池（红橙色） ---------- */
+    /* ---------- 中央池 → 灰色无效池（橙红粒子） ---------- */
     var invalidFrom;
     var invalidTo;
+    var checkControl;
     if (compact) {
       invalidFrom = { x: poolCx, y: poolCy + poolRy * 0.95 };
-      invalidTo = { x: clearX, y: invalidY };
+      invalidTo = { x: invalidX + invalidW / 2, y: invalidY };
+      checkControl = { x: poolCx, y: (invalidFrom.y + invalidTo.y) / 2 };
     } else {
-      invalidFrom = { x: poolCx + poolRx * 0.96, y: poolCy + 4 };
+      invalidFrom = { x: poolCx + poolRx * 0.96, y: poolCy + 6 };
       invalidTo = { x: invalidX, y: invalidY + invalidH / 2 };
+      checkControl = { x: (invalidFrom.x + invalidTo.x) / 2, y: invalidFrom.y - 22 };
     }
-    var checkControl = {
-      x: compact ? poolCx : (invalidFrom.x + invalidTo.x) / 2,
-      y: compact ? (invalidFrom.y + invalidTo.y) / 2 : invalidFrom.y - 26
-    };
     lifeFlow(ctx, {
       from: invalidFrom,
       to: invalidTo,
@@ -1811,40 +1920,32 @@
       time: time,
       phase: 0.2,
       reduce: reduce,
-      active: invalidHover
+      active: invalidHover,
+      particles: 2
     });
-    var checkLabelX = compact ? W / 2 : (invalidFrom.x + invalidTo.x) / 2;
-    var checkLabelY = compact ? (invalidFrom.y + invalidTo.y) / 2 : invalidFrom.y - 34;
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    setFont(ctx, 10.5);
-    ctx.fillStyle = colorWithAlpha(t.textStrong, 0.7);
-    ctx.fillText('检测 ' + lifeFormat(v.checked) + ' · 存活 ' + lifeFormat(v.alive), checkLabelX, checkLabelY);
-    ctx.restore();
 
-    /* ---------- 失效池 ---------- */
+    /* ---------- 灰色无效/失效池 ---------- */
     ctx.save();
     roundRect(ctx, invalidX, invalidY, invalidW, invalidH, 10);
-    ctx.fillStyle = colorWithAlpha('#94a3b8', invalidHover ? 0.20 : 0.10);
+    ctx.fillStyle = colorWithAlpha('#94a3b8', invalidHover ? 0.22 : 0.11);
     ctx.fill();
-    ctx.strokeStyle = colorWithAlpha('#94a3b8', invalidHover ? 0.9 : 0.45);
+    ctx.strokeStyle = colorWithAlpha('#94a3b8', invalidHover ? 0.9 : 0.48);
     ctx.lineWidth = invalidHover ? 1.8 : 1.2;
     ctx.stroke();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    setFont(ctx, 10.5);
+    setFont(ctx, 10);
     ctx.fillStyle = colorWithAlpha(t.textStrong, 0.7);
-    ctx.fillText('失效池', invalidX + invalidW / 2, invalidY + invalidH * 0.30);
-    setFont(ctx, 21, '700');
+    ctx.fillText('无效 / 失效代理', invalidX + invalidW / 2, invalidY + invalidH * 0.27);
+    setFont(ctx, 19, '700');
     ctx.fillStyle = '#cbd5e1';
-    ctx.fillText(lifeFormat(v.removed), invalidX + invalidW / 2, invalidY + invalidH * 0.57);
-    setFont(ctx, 9.5);
+    ctx.fillText(lifeFormat(v.invalidTotal), invalidX + invalidW / 2, invalidY + invalidH * 0.55);
+    setFont(ctx, 9);
     ctx.fillStyle = t.empty;
-    ctx.fillText('本轮检测移除', invalidX + invalidW / 2, invalidY + invalidH * 0.82);
+    ctx.fillText('本轮检测移除 ' + lifeFormat(v.removed), invalidX + invalidW / 2, invalidY + invalidH * 0.80);
     ctx.restore();
 
-    /* ---------- 失效池 → 清除出口（灰色） ---------- */
+    /* ---------- 无效池 → 清除出口（灰色粒子） ---------- */
     lifeFlow(ctx, {
       from: { x: clearX, y: invalidY + invalidH },
       to: { x: clearX, y: clearY - clearR },
@@ -1854,31 +1955,50 @@
       phase: 0.55,
       reduce: reduce,
       active: clearHover,
-      speed: 0.26
+      speed: 0.26,
+      particles: 2
     });
     ctx.save();
     ctx.beginPath();
     ctx.arc(clearX, clearY, clearR, 0, Math.PI * 2);
-    ctx.fillStyle = colorWithAlpha('#94a3b8', clearHover ? 0.22 : 0.10);
+    ctx.fillStyle = colorWithAlpha('#94a3b8', clearHover ? 0.24 : 0.11);
     ctx.fill();
-    ctx.strokeStyle = colorWithAlpha('#94a3b8', clearHover ? 0.9 : 0.5);
+    ctx.strokeStyle = colorWithAlpha('#94a3b8', clearHover ? 0.9 : 0.52);
     ctx.lineWidth = clearHover ? 1.8 : 1.2;
     ctx.stroke();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    setFont(ctx, 11, '600');
+    setFont(ctx, 10.5, '600');
     ctx.fillStyle = '#cbd5e1';
     ctx.fillText('清除', clearX, clearY - 2);
-    setFont(ctx, 9);
+    setFont(ctx, 8.5);
     ctx.fillStyle = t.empty;
-    ctx.fillText('出口', clearX, clearY + 11);
+    ctx.fillText('出口', clearX, clearY + 10);
     ctx.restore();
 
     /* ---------- 图例 ---------- */
     if (legend && legend.items.length) drawLegend(ctx, legend, padX, legendTop);
 
     /* ---------- 悬停命中区与 tooltip ---------- */
+    var types = opts.types || {};
+    var typeParts = Object.keys(types).slice(0, 4).map(function (key) {
+      return key + ' ' + lifeFormat(types[key]);
+    });
     var hits = cardRects.slice();
+    greenRects.forEach(function (rect) {
+      hits.push({
+        key: rect.item.key,
+        type: 'rect',
+        x: rect.x,
+        y: rect.y,
+        w: rect.w,
+        h: rect.h,
+        html: tooltipHtml(rect.item.label, [
+          { name: '有效代理', color: '#3ddc97', value: lifeFull(rect.item.alive) },
+          { name: '说明', color: '#22d3ee', value: '筛选后进入存活池的该源代理' }
+        ])
+      });
+    });
     hits.push({
       key: 'pool',
       type: 'ellipse',
@@ -1886,11 +2006,11 @@
       cy: poolCy,
       rx: poolRx,
       ry: poolRy,
-      html: tooltipHtml('存活代理池', [
-        { name: '当前存活', color: '#22d3ee', value: lifeFormat(v.poolTotal) },
-        { name: '本轮格式有效', color: '#3ddc97', value: lifeFormat(v.saved) },
-        { name: '代理类型', color: '#4f8cff', value: Object.keys(opts.types || {}).length + ' 种' },
-        { name: '抓取时间', color: '#94a3b8', value: opts.fetchAt ? String(opts.fetchAt) : '--' }
+      html: tooltipHtml('所有抓取代理池', [
+        { name: '累计抓取总数', color: '#22d3ee', value: lifeFull(v.fetchedTotal) },
+        { name: '当前池内存活', color: '#3ddc97', value: lifeFull(v.poolTotal) },
+        { name: '代理类型分布', color: '#4f8cff', value: typeParts.length ? typeParts.join(' · ') : '--' },
+        { name: '最近抓取', color: '#94a3b8', value: opts.fetchAt ? String(opts.fetchAt) : '--' }
       ])
     });
     hits.push({
@@ -1900,11 +2020,11 @@
       y: invalidY,
       w: invalidW,
       h: invalidH,
-      html: tooltipHtml('失效池', [
-        { name: '本轮移除', color: '#94a3b8', value: lifeFormat(v.removed) },
-        { name: '检测数量', color: '#ffb547', value: lifeFormat(v.checked) },
-        { name: '检测存活', color: '#22d3ee', value: lifeFormat(v.alive) },
-        { name: '检测时间', color: '#94a3b8', value: opts.checkAt ? String(opts.checkAt) : '--' }
+      html: tooltipHtml('无效 / 失效代理', [
+        { name: '无效 / 失效总数', color: '#94a3b8', value: lifeFull(v.invalidTotal) },
+        { name: '本轮检测移除', color: '#ffb547', value: lifeFull(v.removed) },
+        { name: '计算方式', color: '#22d3ee', value: '所有抓取 − 各源有效之和' },
+        { name: '最近检测', color: '#94a3b8', value: opts.checkAt ? String(opts.checkAt) : '--' }
       ])
     });
     hits.push({
@@ -1915,7 +2035,7 @@
       rx: clearR + 4,
       ry: clearR + 4,
       html: tooltipHtml('清除出口', [
-        { name: '已清除失效代理', color: '#94a3b8', value: lifeFormat(v.removed) },
+        { name: '已清除失效代理', color: '#94a3b8', value: lifeFull(v.removed) },
         { name: '说明', color: '#ffb547', value: '失效代理被清除出池' }
       ])
     });

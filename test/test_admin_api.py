@@ -468,7 +468,7 @@ class ChartsTest(AdminApiTestBase):
             self.assertIn("name", item)
             self.assertIn("count", item)
         for item in data["source_yield"]:
-            for field in ("name", "fetched", "alive", "rate", "status"):
+            for field in ("name", "fetched", "alive", "rate", "last_fetched", "status"):
                 self.assertIn(field, item)
         for item in data["source_status"]:
             for field in ("name", "label", "enabled", "status", "duration_ms",
@@ -499,6 +499,7 @@ class ChartsTest(AdminApiTestBase):
         self.assertEqual(data["source_yield"][0]["fetched"], 10)
         self.assertEqual(data["source_yield"][0]["alive"], 2)
         self.assertEqual(data["source_yield"][0]["rate"], 20.0)
+        self.assertEqual(data["source_yield"][0]["last_fetched"], 10)
         source = [item for item in data["source_status"]
                   if item["name"] == self.builtin_name][0]
         self.assertEqual(source["status"], "fail")

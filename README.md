@@ -1,4 +1,4 @@
-# ProxyPool · 爬虫代理 IP 池（v3.3.0 管理后台 + 代理生命周期可视化 + 配置化抓取源 + 离线地区库）
+# ProxyPool · 爬虫代理 IP 池（v3.3.1 管理后台 + 代理生命周期可视化 + 配置化抓取源 + 离线地区库）
 
 本仓库 [jin-ting2520/proxy_pool_new](https://github.com/jin-ting2520/proxy_pool_new) 基于 [jhao104/proxy_pool](https://github.com/jhao104/proxy_pool) 二次开发并持续维护增强：在原有「抓取 → 校验 → 入池 → 提供 API」的基础上，持续补充**可视化管理后台**、**抓取源可用性检测与配置化**、**实时配置**、**指标统计与图表**、**健康检查/Prometheus 指标**、**可视化 API 门户**等能力。
 

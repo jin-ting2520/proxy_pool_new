@@ -1,4 +1,4 @@
-# ProxyPool 管理后台 API 契约（v3.3.0；兼容 v3.0/v3.1）
+# ProxyPool 管理后台 API 契约（v3.3.1；兼容 v3.0/v3.1）
 
 > 本文件是前后端并行开发的**唯一接口契约**。前端（`templates/admin.html` + `static/admin/*`）必须严格按照本契约调用接口；后端实现与本契约保持一致。
 >
@@ -544,6 +544,6 @@ POST /admin/api/sources/<name>/reset
 
 - 概览页将「抓取源产出 / 抓取历史 / 检测历史」三张图合并为「代理生命周期」大图（`#chart-lifecycle`，`PPCharts.lifecycle`）：
   - 顶部展示全部启用抓取源及每个源的绿色产出池（来自 `charts.source_yield` 的 alive/fetched 与 `source_status` 的 enabled/label）；
-  - 中央为存活代理池（`overview.pool.total`），下方灰色失效池（`check.last_run.removed`）与清除出口；
+  - 中央为**所有抓取代理池**（`overview.pool.fetched_total`，小字显示当前存活 `overview.pool.total`），周围绿色小池为各源有效代理（`source_yield.alive`），灰色无效池 = 所有抓取 - 有效之和（附本轮检测移除）；`source_yield` 新增 `last_fetched`（最近一次全量抓取该源全部条数）供顶部源池展示；
   - 展示本轮抓取 `fetch.last_run.fetched/saved`、检测 `check.last_run.checked/alive`，动效表示「抓取 → 校验 → 入池 → 检测失效 → 清除」。
 - 无新增后端接口；数据仍来自 `GET /admin/api/overview` 与 `GET /admin/api/charts`。

@@ -576,6 +576,14 @@ def api_charts():
             if name:
                 alive_by_source[name] += 1
     status_map = {record["name"]: record.get("stats", {}) for record in sources}
+    # 最近一次全量抓取中每个源的实际抓取条数（用于生命周期图顶部“源抓取全部代理”）
+    last_fetched_map = {}
+    try:
+        latest_fetch = stats_obj.latest_fetch_run() or {}
+        for source_name, count in (latest_fetch.get("sources") or {}).items():
+            last_fetched_map[source_name] = int(count or 0)
+    except Exception:
+        last_fetched_map = {}
     for name in set(list(fetched_by_source.keys()) + list(alive_by_source.keys())):
         fetched = int(fetched_by_source.get(name, 0))
         alive = int(alive_by_source.get(name, 0))
@@ -585,6 +593,7 @@ def api_charts():
             "fetched": fetched,
             "alive": alive,
             "rate": rate,
+            "last_fetched": int(last_fetched_map.get(name, 0)),
             "status": (status_map.get(name) or {}).get("status", "unknown"),
         })
     source_yield.sort(key=lambda item: -item["fetched"])

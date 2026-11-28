@@ -1241,28 +1241,36 @@
       return {
         name: name,
         label: item.label || name,
+        /* v3.3.1：fetchAll = 该源最近一次全量抓取的全部代理数，缺省回退到时间范围抓取/检测数量 */
+        fetchAll: isNum(yieldItem.last_fetched) ? toNum(yieldItem.last_fetched) :
+          (isNum(yieldItem.fetched) ? toNum(yieldItem.fetched) : (isNum(item.count) ? toNum(item.count) : 0)),
         alive: isNum(yieldItem.alive) ? toNum(yieldItem.alive) : (isNum(item.valid) ? toNum(item.valid) : 0),
-        fetched: isNum(yieldItem.fetched) ? toNum(yieldItem.fetched) : (isNum(item.count) ? toNum(item.count) : 0),
-        rate: isNum(yieldItem.rate) ? toNum(yieldItem.rate) : null,
         statusText: sourceStatusMeta(item.status || 'unknown').text
       };
     });
+    var fetchedTotal = isNum(pool.fetched_total) ? toNum(pool.fetched_total) : 0;
+    var poolTotal = isNum(pool.total) ? toNum(pool.total) : 0;
+    var validTotal = 0;
+    sources.forEach(function (item) { validTotal += item.alive; });
     var payload = {
       range: charts.range || state.chartRange,
       generatedAt: charts.generated_at || overview.now || '',
       sources: sources,
+      fetchedTotal: fetchedTotal,
+      poolTotal: poolTotal,
+      validTotal: validTotal,
+      invalidTotal: Math.max(0, fetchedTotal - validTotal),
+      removed: isNum(checkRun.removed) ? toNum(checkRun.removed) : 0,
       fetched: isNum(fetchRun.fetched) ? toNum(fetchRun.fetched) : 0,
       saved: isNum(fetchRun.saved) ? toNum(fetchRun.saved) : 0,
-      poolTotal: isNum(pool.total) ? toNum(pool.total) : 0,
       checked: isNum(checkRun.checked) ? toNum(checkRun.checked) : 0,
       alive: isNum(checkRun.alive) ? toNum(checkRun.alive) : 0,
-      removed: isNum(checkRun.removed) ? toNum(checkRun.removed) : 0,
       fetchAt: fetchRun.finished_at || fetchRun.started_at || '',
       checkAt: checkRun.finished_at || checkRun.started_at || '',
       types: pool.types || {}
     };
-    payload.empty = !sources.length && !payload.fetched && !payload.saved && !payload.poolTotal &&
-      !payload.checked && !payload.removed;
+    payload.empty = !sources.length && !payload.fetchedTotal && !payload.fetched && !payload.saved &&
+      !payload.poolTotal && !payload.checked && !payload.removed;
     return payload;
   }
 
