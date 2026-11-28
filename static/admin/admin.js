@@ -1346,84 +1346,125 @@
     }
   }
 
-  function renderRecentTasks(data) {
-    var box = el('recent-tasks');
+  /* 任务行 HTML（调度器状态卡 / 最近运行卡共用） */
+  function renderTaskRowHtml(row) {
+    return '<div class="task-row">' +
+      '<span class="status-dot ' + esc(row.dot) + ' task-dot"></span>' +
+      '<div class="task-main"><div class="task-title">' + esc(row.title) +
+      (row.badge ? ' <span class="badge ' + esc(row.badgeClass) + ' task-badge">' + esc(row.badge) + '</span>' : '') +
+      '</div><div class="task-meta">' + esc(row.meta) + '</div></div></div>';
+  }
+
+  function renderTaskCard(box, rows, emptyText) {
     if (!box) return;
+    if (!rows || !rows.length) {
+      box.innerHTML = '<div class="placeholder">' + esc(emptyText) + '</div>';
+      return;
+    }
+    box.innerHTML = rows.map(renderTaskRowHtml).join('');
+  }
+
+  function renderRecentTasks(data) {
     data = data || {};
     var now = Date.now();
-    var rows = [];
+    var schedulerRows = [];
+    var runRows = [];
 
-    function pushRow(row) {
+    function pushRow(list, row) {
       if (!row) return;
       row.sortTs = isNum(row.sortTs) ? Number(row.sortTs) : 0;
       row.order = isNum(row.order) ? Number(row.order) : 0;
-      rows.push(row);
+      list.push(row);
     }
 
-    /* ---------- 服务器 / 调度器在线状态：置顶 ---------- */
+    /* ---------- 调度器状态卡：调度器 / 服务端 / 定时任务（按 next_run 升序） ---------- */
     var scheduler = data.scheduler || {};
     var server = data.server || {};
-    pushRow({
-      dot: scheduler.online ? 'ok' : 'danger',
-      title: '调度器',
-      badge: scheduler.online ? '在线' : '离线',
-      badgeClass: scheduler.online ? 'badge-ok' : 'badge-danger',
-      meta: scheduler.online
-        ? '心跳 ' + dash(scheduler.heartbeat_age) + ' s · PID ' + dash(scheduler.pid) + ' · 启动于 ' + fmtTime(scheduler.started_at)
-        : '调度器未运行，定时任务不会执行',
-      sortTs: now,
-      order: 0
+    if (data.scheduler || data.server) {
+      pushRow(schedulerRows, {
+        dot: scheduler.online ? 'ok' : 'danger',
+        title: '调度器',
+        badge: scheduler.online ? '在线' : '离线',
+        badgeClass: scheduler.online ? 'badge-ok' : 'badge-danger',
+        meta: scheduler.online
+          ? '心跳 ' + dash(scheduler.heartbeat_age) + ' s · PID ' + dash(scheduler.pid) + ' · 启动于 ' + fmtTime(scheduler.started_at)
+          : '调度器未运行，定时任务不会执行',
+        sortTs: now,
+        order: 0
+      });
+      pushRow(schedulerRows, {
+        dot: server.online ? 'ok' : 'danger',
+        title: '服务端',
+        badge: server.online ? '在线' : '离线',
+        badgeClass: server.online ? 'badge-ok' : 'badge-danger',
+        meta: 'Worker ' + fmtNum(server.workers) + ' · 心跳 ' + dash(server.heartbeat_age) + ' s · 运行 ' + fmtUptime(server.uptime_seconds),
+        sortTs: now,
+        order: 1
+      });
+    }
+    var jobs = (Array.isArray(scheduler.jobs) ? scheduler.jobs : []).slice();
+    jobs.sort(function (a, b) {
+      return parseTimeMs(a && a.next_run) - parseTimeMs(b && b.next_run);
     });
-    pushRow({
-      dot: server.online ? 'ok' : 'danger',
-      title: '服务端',
-      badge: server.online ? '在线' : '离线',
-      badgeClass: server.online ? 'badge-ok' : 'badge-danger',
-      meta: 'Worker ' + fmtNum(server.workers) + ' · 心跳 ' + dash(server.heartbeat_age) + ' s · 运行 ' + fmtUptime(server.uptime_seconds),
-      sortTs: now,
-      order: 1
+    jobs.forEach(function (job, index) {
+      pushRow(schedulerRows, {
+        dot: 'info',
+        title: '定时任务 · ' + dash(job.name || job.id),
+        badge: '已排程',
+        badgeClass: 'badge-info',
+        meta: '下次运行 ' + fmtTime(job.next_run),
+        sortTs: 0,
+        order: 10 + index
+      });
     });
 
-    /* ---------- 最近抓取 / 检测 / 源检测：按运行 epoch（或开始时间）排序 ---------- */
-    var lastFetch = (data.fetch || {}).last_run || {};
-    pushRow({
-      dot: lastFetch.error ? 'danger' : (lastFetch.finished_at ? 'ok' : 'muted'),
-      title: '最近抓取',
-      badge: lastFetch.error ? '异常' : (lastFetch.finished_at ? '完成' : '--'),
-      badgeClass: lastFetch.error ? 'badge-danger' : 'badge-ok',
-      meta: lastFetch.started_at
-        ? '开始 ' + fmtTime(lastFetch.started_at) + ' · 抓取 ' + fmtNum(lastFetch.fetched) + ' · 入库 ' + fmtNum(lastFetch.saved) + ' · 耗时 ' + fmtDur(lastFetch.duration_ms) + ' · 触发 ' + dash(lastFetch.trigger)
-        : '暂无抓取记录',
-      sortTs: epochSecondsMs(lastFetch.epoch) || parseTimeMs(lastFetch.finished_at) || parseTimeMs(lastFetch.started_at),
-      order: 20
-    });
-    var lastCheck = (data.check || {}).last_run || {};
-    pushRow({
-      dot: lastCheck.error ? 'danger' : (lastCheck.finished_at ? 'ok' : 'muted'),
-      title: '最近检测',
-      badge: lastCheck.error ? '异常' : (lastCheck.finished_at ? '完成' : '--'),
-      badgeClass: lastCheck.error ? 'badge-danger' : 'badge-ok',
-      meta: lastCheck.started_at
-        ? '开始 ' + fmtTime(lastCheck.started_at) + ' · 检测 ' + fmtNum(lastCheck.checked) + ' · 存活 ' + fmtNum(lastCheck.alive) + ' · 移除 ' + fmtNum(lastCheck.removed) + ' · 耗时 ' + fmtDur(lastCheck.duration_ms)
-        : '暂无检测记录',
-      sortTs: epochSecondsMs(lastCheck.epoch) || parseTimeMs(lastCheck.finished_at) || parseTimeMs(lastCheck.started_at),
-      order: 21
-    });
+    /* ---------- 最近运行卡：抓取 / 检测 / 源检测（按运行 epoch 或开始时间；无运行记录时不占行） ---------- */
+    var lastFetch = (data.fetch || {}).last_run || null;
+    if (lastFetch) {
+      pushRow(runRows, {
+        dot: lastFetch.error ? 'danger' : (lastFetch.finished_at ? 'ok' : 'muted'),
+        title: '最近抓取',
+        badge: lastFetch.error ? '异常' : (lastFetch.finished_at ? '完成' : '--'),
+        badgeClass: lastFetch.error ? 'badge-danger' : 'badge-ok',
+        meta: lastFetch.started_at
+          ? '开始 ' + fmtTime(lastFetch.started_at) + ' · 抓取 ' + fmtNum(lastFetch.fetched) + ' · 入库 ' + fmtNum(lastFetch.saved) + ' · 耗时 ' + fmtDur(lastFetch.duration_ms) + ' · 触发 ' + dash(lastFetch.trigger)
+          : '暂无抓取记录',
+        sortTs: epochSecondsMs(lastFetch.epoch) || parseTimeMs(lastFetch.finished_at) || parseTimeMs(lastFetch.started_at),
+        order: 20
+      });
+    }
+    var lastCheck = (data.check || {}).last_run || null;
+    if (lastCheck) {
+      pushRow(runRows, {
+        dot: lastCheck.error ? 'danger' : (lastCheck.finished_at ? 'ok' : 'muted'),
+        title: '最近检测',
+        badge: lastCheck.error ? '异常' : (lastCheck.finished_at ? '完成' : '--'),
+        badgeClass: lastCheck.error ? 'badge-danger' : 'badge-ok',
+        meta: lastCheck.started_at
+          ? '开始 ' + fmtTime(lastCheck.started_at) + ' · 检测 ' + fmtNum(lastCheck.checked) + ' · 存活 ' + fmtNum(lastCheck.alive) + ' · 移除 ' + fmtNum(lastCheck.removed) + ' · 耗时 ' + fmtDur(lastCheck.duration_ms)
+          : '暂无检测记录',
+        sortTs: epochSecondsMs(lastCheck.epoch) || parseTimeMs(lastCheck.finished_at) || parseTimeMs(lastCheck.started_at),
+        order: 21
+      });
+    }
     var sourceCheck = data.source_check || {};
-    var lastSourceRun = sourceCheck.last_run || {};
-    pushRow({
-      dot: sourceCheck.running ? 'info' : (lastSourceRun.finished_at ? 'ok' : 'muted'),
-      title: '最近抓取源检测',
-      badge: sourceCheck.running ? '运行中' : (lastSourceRun.finished_at ? '完成' : '--'),
-      badgeClass: sourceCheck.running ? 'badge-info' : 'badge-ok',
-      meta: lastSourceRun.started_at
-        ? '开始 ' + fmtTime(lastSourceRun.started_at) + ' · 共 ' + fmtNum(lastSourceRun.total) + ' · 正常 ' + fmtNum(lastSourceRun.ok) + ' · 降级 ' + fmtNum(lastSourceRun.degraded) + ' · 失败 ' + fmtNum(lastSourceRun.fail)
-        : '暂无抓取源检测记录',
-      sortTs: parseTimeMs(lastSourceRun.finished_at) || parseTimeMs(lastSourceRun.started_at),
-      order: 22
-    });
+    var lastSourceRun = sourceCheck.last_run || null;
+    if (sourceCheck.running || lastSourceRun) {
+      lastSourceRun = lastSourceRun || {};
+      pushRow(runRows, {
+        dot: sourceCheck.running ? 'info' : (lastSourceRun.finished_at ? 'ok' : 'muted'),
+        title: '最近抓取源检测',
+        badge: sourceCheck.running ? '运行中' : (lastSourceRun.finished_at ? '完成' : '--'),
+        badgeClass: sourceCheck.running ? 'badge-info' : 'badge-ok',
+        meta: lastSourceRun.started_at
+          ? '开始 ' + fmtTime(lastSourceRun.started_at) + ' · 共 ' + fmtNum(lastSourceRun.total) + ' · 正常 ' + fmtNum(lastSourceRun.ok) + ' · 降级 ' + fmtNum(lastSourceRun.degraded) + ' · 失败 ' + fmtNum(lastSourceRun.fail)
+          : '暂无抓取源检测记录',
+        sortTs: parseTimeMs(lastSourceRun.finished_at) || parseTimeMs(lastSourceRun.started_at),
+        order: 22
+      });
+    }
 
-    /* ---------- 手动任务：后端 overview.tasks 与本机 actionTasks 按 task_id 合并去重 ---------- */
+    /* ---------- 最近运行卡：手动任务（后端 overview.tasks 与本机 actionTasks 按 task_id 合并去重） ---------- */
     var taskMap = new Map();
     (Array.isArray(data.tasks) ? data.tasks : []).forEach(function (task) {
       if (!task || !task.task_id) return;
@@ -1472,7 +1513,7 @@
         var minutes = task.createdAt ? Math.max(0, Math.floor((now - task.createdAt) / 60000)) : 0;
         parts.push('任务仍在后台执行（已超过 ' + minutes + ' 分钟），最终状态见最近任务或稍后刷新');
       }
-      pushRow({
+      pushRow(runRows, {
         dot: meta.dot,
         title: '手动任务 · ' + actionLabel(task.command),
         badge: meta.text,
@@ -1483,36 +1524,14 @@
       });
     });
 
-    /* ---------- 定时任务：置底，按下次运行时间升序 ---------- */
-    var jobs = (Array.isArray(scheduler.jobs) ? scheduler.jobs : []).slice();
-    jobs.sort(function (a, b) {
-      return parseTimeMs(a && a.next_run) - parseTimeMs(b && b.next_run);
-    });
-    jobs.forEach(function (job, index) {
-      pushRow({
-        dot: 'info',
-        title: '定时任务 · ' + dash(job.name || job.id),
-        badge: '已排程',
-        badgeClass: 'badge-info',
-        meta: '下次运行 ' + fmtTime(job.next_run),
-        sortTs: 0,
-        order: 90 + index
-      });
-    });
-
-    /* ---------- 按时间倒序渲染（同一时间按 type 顺序稳定排序） ---------- */
-    rows.sort(function (a, b) {
+    /* ---------- 最近运行卡：按时间倒序（同一时间按 type 稳定排序） ---------- */
+    runRows.sort(function (a, b) {
       if (b.sortTs !== a.sortTs) return b.sortTs - a.sortTs;
       return a.order - b.order;
     });
 
-    box.innerHTML = rows.map(function (row) {
-      return '<div class="task-row">' +
-        '<span class="status-dot ' + esc(row.dot) + ' task-dot"></span>' +
-        '<div class="task-main"><div class="task-title">' + esc(row.title) +
-        (row.badge ? ' <span class="badge ' + esc(row.badgeClass) + ' task-badge">' + esc(row.badge) + '</span>' : '') +
-        '</div><div class="task-meta">' + esc(row.meta) + '</div></div></div>';
-    }).join('');
+    renderTaskCard(el('scheduler-status'), schedulerRows, '暂无调度器状态');
+    renderTaskCard(el('recent-tasks'), runRows, '暂无运行记录');
   }
 
   async function loadCharts(force) {

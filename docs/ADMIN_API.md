@@ -1,4 +1,4 @@
-# ProxyPool 管理后台 API 契约（v3.2.3；兼容 v3.0/v3.1）
+# ProxyPool 管理后台 API 契约（v3.2.4；兼容 v3.0/v3.1）
 
 > 本文件是前后端并行开发的**唯一接口契约**。前端（`templates/admin.html` + `static/admin/*`）必须严格按照本契约调用接口；后端实现与本契约保持一致。
 >
