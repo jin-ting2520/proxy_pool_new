@@ -29,6 +29,6 @@ jobs:
           push: true
           # 直接把 latest 写死
           tags: |
-            docker.io/ywtm/proxy_pool_new:latest
+            docker.io/ywtm/proxy-pool-platform:latest
           # (可选) 如果你需要多平台构建：
           # platforms: linux/amd64,linux/arm64
