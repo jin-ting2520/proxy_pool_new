@@ -1,9 +1,9 @@
-# ProxyPool v3.1 生产部署（Docker Compose）
+# ProxyPool v3.4.2 生产部署（Docker Compose）
 # 使用前：cp .env.example .env 并修改密码等配置
 services:
   redis:
     image: redis:7-alpine
-    container_name: proxy_pool_redis
+    container_name: proxy-pool-platform-redis
     restart: unless-stopped
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}", "--appendonly", "yes"]
     volumes:
@@ -19,8 +19,8 @@ services:
 
   proxy_pool:
     build: .
-    image: proxy_pool_new:latest
-    container_name: proxy_pool_new
+    image: proxy-pool-platform:latest
+    container_name: proxy-pool-platform
     restart: unless-stopped
     depends_on:
       redis:

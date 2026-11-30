@@ -1,7 +1,7 @@
 # ProxyPool 部署与运维（v3.1）
 
 本文档记录本项目的 Docker 部署方式、管理后台使用、监控接口与常见运维操作。
-参考部署形态：Debian 12 + Docker Compose，容器名 `proxy_pool_new` / `proxy_pool_redis`，API 端口 5010。
+参考部署形态：Debian 12 + Docker Compose，容器名 `proxy-pool-platform` / `proxy-pool-platform-redis`，API 端口 5010。
 
 ## 1. 目录结构（服务器）
 
@@ -14,7 +14,7 @@
 ├── api/ fetcher/ handler/ helper/ db/ util/ templates/ static/ docs/
 ```
 
-容器：`proxy_pool_new`（API + 调度器，端口 5010）、`proxy_pool_redis`（Redis 7，带密码、AOF 持久化）。
+容器：`proxy-pool-platform`（API + 调度器，端口 5010）、`proxy-pool-platform-redis`（Redis 7，带密码、AOF 持久化）。
 `start.sh` 同时拉起 API 与调度器；任一进程退出容器退出并由 `restart: unless-stopped` 拉起。
 
 ## 2. 首次部署 / 升级
@@ -128,17 +128,17 @@ scrape_configs:
 ```bash
 # 查看状态 / 日志
 docker compose ps
-docker logs --tail 200 -f proxy_pool_new
+docker logs --tail 200 -f proxy-pool-platform
 tail -f /opt/proxy_pool_new/log/scheduler.log
 
 # Redis 检查
-docker exec -it proxy_pool_redis redis-cli -a "$(grep REDIS_PASSWORD /opt/proxy_pool_new/.env | cut -d= -f2)" \
+docker exec -it proxy-pool-platform-redis redis-cli -a "$(grep REDIS_PASSWORD /opt/proxy_pool_new/.env | cut -d= -f2)" \
   dbsize
-docker exec -it proxy_pool_redis redis-cli -a "$(grep REDIS_PASSWORD /opt/proxy_pool_new/.env | cut -d= -f2)" \
+docker exec -it proxy-pool-platform-redis redis-cli -a "$(grep REDIS_PASSWORD /opt/proxy_pool_new/.env | cut -d= -f2)" \
   hlen use_proxy
 
 # 进入容器调试
-docker exec -it proxy_pool_new sh
+docker exec -it proxy-pool-platform sh
 cd /proxy-pool-new && python proxyPool.py sources     # 源列表与可用性
 cd /proxy-pool-new && python proxyPool.py config      # 当前生效配置
 cd /proxy-pool-new && python proxyPool.py source-check # 立即检测（也可用管理后台）

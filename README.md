@@ -247,7 +247,7 @@ python proxyPool.py config          # 打印当前生效配置及来源
 python proxyPool.py sources         # 打印抓取源及可用性
 ```
 
-容器内调试：`docker exec -it proxy_pool_new sh`，然后 `cd /proxy-pool-new && python proxyPool.py sources`。
+容器内调试：`docker exec -it proxy-pool-platform sh`，然后 `cd /proxy-pool-new && python proxyPool.py sources`。
 
 ---
 
