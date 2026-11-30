@@ -31,6 +31,7 @@ from datetime import datetime
 from flask import Blueprint, Response, jsonify, render_template, request, session
 
 from handler.adminAuth import AdminAuth, AdminError
+from db.kvStore import get_store
 from handler.configHandler import (
     CONFIG_SCHEMA,
     ConfigError,

@@ -421,6 +421,19 @@ class ProxyServerApiTest(AdminApiTestBase):
                     "PROXY_SERVER_PREFER_SEARCH", "PROXY_SERVER_TEST_URLS"):
             self.assertIn(key, data["config"])
 
+    def test_get_proxy_server_reads_redis_status(self):
+        import json as _json
+        from helper.proxy_server import STATUS_KEY
+        status = {"enabled": True, "running": True,
+                  "listeners": {"http": {"running": True, "port": 8899, "error": ""},
+                                "socks5": {"running": True, "port": 10899, "error": ""}},
+                  "candidates_count": {"http": 3, "socks5": 2}, "stats": {"connections": 5}}
+        self.redis.set(STATUS_KEY, _json.dumps(status))
+        self.login()
+        data = self.api("/admin/api/proxy-server")["data"]
+        self.assertTrue(data["status"]["running"])
+        self.assertEqual(data["status"]["candidates_count"]["http"], 3)
+
     def test_update_proxy_server_config(self):
         self.login()
         body = {"enabled": False, "http_port": 8899, "socks5_port": 10899,
