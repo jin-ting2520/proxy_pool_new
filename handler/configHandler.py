@@ -263,7 +263,7 @@ CONFIG_SCHEMA = [
     {"key": "PROXY_SERVER_COUNTRIES", "label": "负载均衡国家", "group": "proxy_server", "type": "json",
      "description": "ISO2 国家码数组（如 [\"US\",\"JP\"]）；空数组表示全部国家，仅作用于代理服务器候选"},
     {"key": "PROXY_SERVER_SOCKS5_TELEGRAM_TEST_URL", "label": "SOCKS5 Telegram 可用性测试", "group": "proxy_server",
-     "type": "string", "description": "SOCKS5 候选需额外通过的 Telegram 测试地址（默认 https://api.telegram.org）；留空禁用"},
+     "type": "string", "description": "可选：SOCKS5 候选额外通过的 Telegram 测试地址；留空禁用（默认留空）"},
     {"key": "ALERT_ENABLED", "label": "启用告警", "group": "alert", "type": "bool",
      "description": "代理池过小或抓取源连续失败时通过 Webhook 推送告警"},
     {"key": "ALERT_WEBHOOK_URL", "label": "告警 Webhook", "group": "alert", "type": "string",
