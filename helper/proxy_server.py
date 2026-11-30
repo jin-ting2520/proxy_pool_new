@@ -4,9 +4,8 @@
    File Name：     proxy_server
    Description :   代理网关（HTTP / SOCKS5 代理服务器）
 
-   - 从代理池中筛选有效 HTTP / SOCKS5 代理作为上游，做延迟/搜索引擎可用性测速；
+   - 从代理池中筛选有效 HTTP / SOCKS5 代理作为上游，做延迟/可用性测速；
    - 负载均衡策略：least_latency / round_robin / random；
-   - 可选「优先搜索引擎可用代理」（百度、Google 等，地址可配置）；
    - HTTP 网关支持普通 HTTP 请求与 CONNECT 隧道；SOCKS5 网关支持 CONNECT；
    - 运行在调度器进程内（单实例），配置由实时配置中心热更新，状态写入 Redis 供管理后台展示。
 -------------------------------------------------
@@ -155,7 +154,6 @@ class ProxyServerManager(object):
         self._socks_port = 0
         self._enabled = False
         self._strategy = "least_latency"
-        self._prefer_search = True
         self._test_urls = []
         self._refresh_seconds = 60
         self._max_candidates = 100
@@ -191,7 +189,6 @@ class ProxyServerManager(object):
             self._socks_port = SOCKS5_PORTS[1]
         strategy = str(conf.proxyServerStrategy or "least_latency")
         self._strategy = strategy if strategy in STRATEGIES else "least_latency"
-        self._prefer_search = bool(conf.proxyServerPreferSearch)
         try:
             self._refresh_seconds = max(10, int(conf.proxyServerRefreshSeconds or 60))
         except Exception:
@@ -364,7 +361,6 @@ class ProxyServerManager(object):
                     item = results.get(addr) or {}
                     old = self._scores.get(addr) or {}
                     latency = item.get("latency_ms")
-                    search_ok = item.get("search_ok") or {}
                     ok = bool(item.get("ok"))
                     failures = 0 if ok else int(old.get("failures") or 0) + 1
                     cooldown = 0 if ok else max(float(old.get("cooldown") or 0),
@@ -372,9 +368,7 @@ class ProxyServerManager(object):
                     score = {
                         "proxy": addr, "protocol": protocol,
                         "latency_ms": latency if latency is not None else old.get("latency_ms"),
-                        "ok": ok, "search_ok": search_ok,
-                        "search_hits": sum(1 for value in search_ok.values() if value),
-                        "failures": failures, "cooldown": cooldown,
+                        "ok": ok, "failures": failures, "cooldown": cooldown,
                         "checked_at": _now(), "checked_epoch": now,
                     }
                     self._scores[addr] = score
@@ -389,10 +383,7 @@ class ProxyServerManager(object):
                         continue
                     entries.append(dict(score))
             def sort_key(item):
-                search_pref = -int(item.get("search_hits") or 0) if self._prefer_search else 0
-                return (search_pref,
-                        item.get("latency_ms") or 999999,
-                        item.get("failures") or 0)
+                return (item.get("latency_ms") or 999999, item.get("failures") or 0)
             entries.sort(key=sort_key)
             self._candidates[protocol] = entries[:self._max_candidates]
             if protocol == "http":
@@ -403,7 +394,7 @@ class ProxyServerManager(object):
     async def _probe_candidates(self, protocol, candidates):
         connector_type = ProxyType.HTTP if protocol == "http" else ProxyType.SOCKS5
         semaphore = asyncio.Semaphore(20)
-        urls = self._test_urls or ["http://www.baidu.com"]
+        urls = self._test_urls or [FALLBACK_TEST_URL]
         timeout = aiohttp.ClientTimeout(total=6, connect=4)
 
         async def probe_once(addr):
@@ -415,7 +406,6 @@ class ProxyServerManager(object):
                 kwargs["username"] = username
                 kwargs["password"] = password
             started = time.time()
-            search_ok = {}
             ok = False
             latency = None
             connector = None
@@ -427,16 +417,13 @@ class ProxyServerManager(object):
                         for url in urls:
                             try:
                                 async with session.get(url, allow_redirects=True) as response:
-                                    passed = 200 <= response.status < 400
-                                    search_ok[url] = passed
-                                    if passed:
+                                    if 200 <= response.status < 400:
                                         ok = True
                                         if latency is None:
                                             latency = int((time.time() - started) * 1000)
                             except Exception:
-                                search_ok[url] = False
-                        # 搜索引擎目标都不可达时，用通用目标兜底判断代理本身是否可用
-                        # （仍会保留 search_ok 结果，因此百度/Google 优先级不受影响）
+                                pass
+                        # 测速目标都不可达时再用通用目标兜底判断代理本身是否可用
                         if not ok:
                             try:
                                 async with session.get(FALLBACK_TEST_URL, allow_redirects=True) as response:
@@ -454,7 +441,7 @@ class ProxyServerManager(object):
                             connector.close()
                     except Exception:
                         pass
-            return addr, {"ok": ok, "latency_ms": latency, "search_ok": search_ok}
+            return addr, {"ok": ok, "latency_ms": latency}
 
         # 单轮最多采样 40 个，保证刷新周期可控（测速在后台线程运行）
         sample = candidates[: min(max(self._max_candidates, 80), 80)]
@@ -483,37 +470,19 @@ class ProxyServerManager(object):
                 self._rr[protocol] = index + 1
                 return entries[index]
             entries.sort(key=lambda item: (
-                -int(item.get("search_hits") or 0) if self._prefer_search else 0,
                 item.get("latency_ms") or 999999,
                 item.get("failures") or 0,
             ))
             return entries[0]
 
-    def _target_search_urls(self, target):
-        """把请求目标主机映射到对应的搜索引擎测速地址（google.com → Google 测试 URL）。"""
-        target = str(target or "").split(":")[0].lower()
-        if not target:
-            return []
-        matched = []
-        for url in self._test_urls:
-            host = str(url).split("://", 1)[-1].split("/", 1)[0].split(":")[0].lower()
-            if host and host in target:
-                matched.append(url)
-        return matched
-
-    def _pick_many(self, protocol, limit=3, target=None):
-        """按策略/目标站点返回最多 limit 个候选（用于失败自动换下一个）。
-
-        target 为请求目标主机（如 www.google.com:443）时：优先选择「该目标站点
-        可访问」的代理（利用百度/Google 测速结果），再按整体搜索引擎通过数与延迟排序。
-        """
+    def _pick_many(self, protocol, limit=3):
+        """按负载均衡策略返回最多 limit 个候选（失败时自动换下一个）。"""
         with self._lock:
             entries = list(self._candidates.get(protocol) or [])
             now = time.time()
             entries = [item for item in entries if (item.get("cooldown") or 0) <= now]
             if not entries:
                 return []
-            target_urls = self._target_search_urls(target) if self._prefer_search else []
             strategy = self._strategy
             if strategy == "random":
                 import random
@@ -523,19 +492,10 @@ class ProxyServerManager(object):
                 ordered = entries[start:] + entries[:start]
                 self._rr[protocol] = start + 1
                 return [item["proxy"] for item in ordered[:max(1, limit)]]
-
-            def key(item):
-                search_ok = item.get("search_ok") or {}
-                if target_urls:
-                    target_ok = 0 if any(search_ok.get(url) for url in target_urls) else 1
-                else:
-                    target_ok = 0
-                search_rank = -int(item.get("search_hits") or 0) if self._prefer_search else 0
-                return (target_ok, search_rank,
-                        item.get("latency_ms") or 999999,
-                        item.get("failures") or 0)
-
-            entries.sort(key=key)
+            entries.sort(key=lambda item: (
+                item.get("latency_ms") or 999999,
+                item.get("failures") or 0,
+            ))
             return [item["proxy"] for item in entries[:max(1, limit)]]
 
     def _mark_failure(self, proxy, reason=""):
@@ -570,12 +530,7 @@ class ProxyServerManager(object):
                 return
             method, target, version = parts[0], parts[1], parts[2]
             headers = lines[1:]
-            connect_target = target
-            if method.upper() == "CONNECT":
-                connect_target = target.split(":")[0]
-            else:
-                connect_target = target.split("://", 1)[-1].split("/", 1)[0]
-            candidates = self._pick_many("http", limit=3, target=connect_target)
+            candidates = self._pick_many("http", limit=3)
             if not candidates:
                 self._send_error(client, 502, "No upstream proxy available")
                 return
@@ -728,7 +683,7 @@ class ProxyServerManager(object):
                 client.sendall(b"\x05\x08\x00\x01\x00\x00\x00\x00\x00\x00")
                 return
             port = int.from_bytes(_read_exact(client, 2), "big")
-            candidates = self._pick_many("socks5", limit=3, target=host)
+            candidates = self._pick_many("socks5", limit=3)
             upstream = None
             for proxy in candidates:
                 upstream = self._socks5_connect_upstream(proxy, host, port)
@@ -819,7 +774,6 @@ class ProxyServerManager(object):
                 "ports": {"http": self._http_port, "socks5": self._socks_port,
                           "http_range": list(HTTP_PORTS), "socks5_range": list(SOCKS5_PORTS)},
                 "strategy": self._strategy,
-                "prefer_search": self._prefer_search,
                 "test_urls": list(self._test_urls),
                 "refresh_seconds": self._refresh_seconds,
                 "candidates_count": {key: len(value) for key, value in self._candidates.items()},

@@ -3368,7 +3368,7 @@
   };
   var PS_DEFAULT_CONFIG_KEYS = [
     'PROXY_SERVER_ENABLED', 'PROXY_SERVER_HTTP_PORT', 'PROXY_SERVER_SOCKS5_PORT',
-    'PROXY_SERVER_STRATEGY', 'PROXY_SERVER_PREFER_SEARCH', 'PROXY_SERVER_REFRESH_SECONDS',
+    'PROXY_SERVER_STRATEGY', 'PROXY_SERVER_REFRESH_SECONDS',
     'PROXY_SERVER_MAX_CANDIDATES', 'PROXY_SERVER_TEST_URLS'
   ];
   var PS_CONFIG_FIELD_MAP = {
@@ -3376,7 +3376,6 @@
     PROXY_SERVER_HTTP_PORT: 'ps-http-port',
     PROXY_SERVER_SOCKS5_PORT: 'ps-socks5-port',
     PROXY_SERVER_STRATEGY: 'ps-strategy',
-    PROXY_SERVER_PREFER_SEARCH: 'ps-prefer-search',
     PROXY_SERVER_REFRESH_SECONDS: 'ps-refresh-seconds',
     PROXY_SERVER_MAX_CANDIDATES: 'ps-max-candidates',
     PROXY_SERVER_TEST_URLS: 'ps-test-urls'
@@ -3473,7 +3472,7 @@
     var empty = !status || !Object.keys(status).length;
     if (notice) notice.classList.toggle('hidden', !empty);
     if (meta) {
-      meta.textContent = '更新于 ' + fmtTime(data.updated_at) + ' · ' +
+      meta.textContent = '延迟测速 + 负载均衡 · 更新于 ' + fmtTime(data.updated_at) + ' · ' +
         (empty ? '调度器未运行，网关状态不可用' : '状态同步自调度器（每 5 秒刷新）');
     }
     if (!box) return;
@@ -3513,9 +3512,9 @@
     html += psStatusItem('流量统计',
       fmtBytes(stats.bytes_in) + ' <span class="faint">↓</span> / ' + fmtBytes(stats.bytes_out) + ' <span class="faint">↑</span>',
       '下行 / 上行字节');
-    html += psStatusItem('搜索引擎优先',
-      status.prefer_search ? '<span class="badge badge-ok">已开启</span>' : '<span class="badge badge-muted">未开启</span>',
-      '测速目标：' + (testUrls.length ? testUrls.map(searchTargetLabel).join(' / ') : '--'));
+    html += psStatusItem('测速目标',
+      fmtNum(testUrls.length) + ' <span class="faint">个地址</span>',
+      testUrls.length ? testUrls.join(' / ') : '--');
     html += psStatusItem('最近测速',
       esc(fmtTime(status.checked_at)),
       stats.started_at ? '网关启动于 ' + esc(fmtTime(stats.started_at)) : '');
@@ -3532,8 +3531,6 @@
     var config = data.config || {};
     var enabled = el('ps-enabled');
     if (enabled) enabled.checked = psBool(config.PROXY_SERVER_ENABLED);
-    var prefer = el('ps-prefer-search');
-    if (prefer) prefer.checked = psBool(config.PROXY_SERVER_PREFER_SEARCH);
     var httpPort = el('ps-http-port');
     if (httpPort) httpPort.value = isNum(config.PROXY_SERVER_HTTP_PORT) ? String(toNum(config.PROXY_SERVER_HTTP_PORT)) : '';
     var socksPort = el('ps-socks5-port');
@@ -3630,7 +3627,6 @@
       }
     }
     var enabledNode = el('ps-enabled');
-    var preferNode = el('ps-prefer-search');
     return {
       errors: errors,
       payload: {
@@ -3638,7 +3634,6 @@
         http_port: httpPort,
         socks5_port: socksPort,
         strategy: strategy,
-        prefer_search: !!(preferNode && preferNode.checked),
         refresh_seconds: refreshSeconds,
         max_candidates: maxCandidates,
         test_urls: urls
@@ -3730,49 +3725,11 @@
     }
   }
 
-  function proxyServerTestUrls(data) {
-    var status = (data && data.status) || {};
-    if (Array.isArray(status.test_urls) && status.test_urls.length) return status.test_urls.map(String);
-    var config = (data && data.config) || {};
-    var urls = config.PROXY_SERVER_TEST_URLS;
-    if (typeof urls === 'string') {
-      try { urls = JSON.parse(urls); } catch (err) { urls = []; }
-    }
-    return Array.isArray(urls) ? urls.map(String) : [];
-  }
-
-  function searchTargetLabel(url) {
-    var text = String(url || '').toLowerCase();
-    if (text.indexOf('baidu.') >= 0) return '百度';
-    if (text.indexOf('google.') >= 0) return 'Google';
-    if (text.indexOf('bing.') >= 0) return 'Bing';
-    if (text.indexOf('sogou.') >= 0) return '搜狗';
-    if (text.indexOf('so.com') >= 0 || text.indexOf('360.') >= 0) return '360';
-    var match = text.match(/^https?:\/\/([^/:?#]+)/);
-    return match ? match[1] : String(url || '--');
-  }
-
-  function psSearchCell(value, url) {
-    var title = ' title="' + esc(url) + '"';
-    if (value === true) return '<span class="ps-check ok"' + title + '>✓</span>';
-    if (value === false) return '<span class="ps-check bad"' + title + '>✗</span>';
-    return '<span class="ps-check idle"' + title + '>--</span>';
-  }
-
   function renderProxyServerCandidates(data) {
     data = data || {};
     var status = data.status || {};
-    var urls = proxyServerTestUrls(data);
-    var head = el('proxy-server-candidate-head');
     var tbody = el('proxy-server-candidate-tbody');
     var meta = el('proxy-server-candidates-meta');
-    if (head) {
-      head.innerHTML = '<th>代理</th><th>协议</th><th>延迟(ms)</th>' +
-        urls.map(function (url) {
-          return '<th title="' + esc(url) + '">' + esc(searchTargetLabel(url)) + '</th>';
-        }).join('') +
-        '<th>连续失败</th><th>冷却</th><th>最近测速</th>';
-    }
     var list = Array.isArray(status.candidates) ? status.candidates.slice() : [];
     list.sort(function (a, b) {
       var left = toNum(a && a.latency_ms);
@@ -3791,7 +3748,7 @@
     }
     if (!tbody) return;
     if (!list.length) {
-      tbody.innerHTML = emptyRow(6 + urls.length, '暂无可用候选（等待调度器测速或代理池为空）');
+      tbody.innerHTML = emptyRow(6, '暂无可用候选（等待调度器测速或代理池为空）');
       return;
     }
     var nowSec = Date.now() / 1000;
@@ -3803,15 +3760,10 @@
       if (isFinite(cooldownValue) && cooldownValue > nowSec) {
         cooldown = '剩余 ' + fmtNum(Math.ceil(cooldownValue - nowSec)) + ' s';
       }
-      var searchCells = urls.map(function (url) {
-        var searchOk = item.search_ok && typeof item.search_ok === 'object' ? item.search_ok : {};
-        return '<td>' + psSearchCell(searchOk[url], url) + '</td>';
-      }).join('');
       return '<tr>' +
         '<td><span class="mono">' + esc(dash(item.proxy)) + '</span></td>' +
         '<td><span class="tag">' + esc(dash(item.protocol)) + '</span></td>' +
         '<td class="nowrap">' + latency + '</td>' +
-        searchCells +
         '<td class="nowrap">' + fmtNum(item.failures || 0) + '</td>' +
         '<td class="nowrap">' + esc(cooldown) + '</td>' +
         '<td class="nowrap">' + esc(fmtTime(item.checked_at)) + '</td>' +

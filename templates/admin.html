@@ -418,11 +418,6 @@
                     <div class="field-error"></div>
                   </div>
                   <div class="field">
-                    <div class="field-label">优先搜索引擎可用代理</div>
-                    <label class="switch"><input type="checkbox" id="ps-prefer-search"><span class="slider"></span><span class="switch-text">优先选择能访问百度/Google 等目标的代理</span></label>
-                    <div class="field-error"></div>
-                  </div>
-                  <div class="field">
                     <div class="field-label">测速间隔（秒）</div>
                     <input type="number" id="ps-refresh-seconds" min="10" max="600" step="1">
                     <div class="field-hint">10 ~ 600 秒，定期重新测速上游候选</div>
@@ -435,9 +430,9 @@
                     <div class="field-error"></div>
                   </div>
                   <div class="field span-2">
-                    <div class="field-label">测速 / 搜索引擎目标（JSON 数组）</div>
-                    <textarea id="ps-test-urls" rows="3" spellcheck="false" placeholder='["https://www.baidu.com", "https://www.google.com"]'></textarea>
-                    <div class="field-hint">JSON 字符串数组，1~6 个 http(s) 地址；任一 2xx/3xx 视为可用，可访问的地址会作为优先依据</div>
+                    <div class="field-label">上游测速目标（JSON 数组）</div>
+                    <textarea id="ps-test-urls" rows="3" spellcheck="false" placeholder='["https://www.example.com", "https://httpbin.org/get"]'></textarea>
+                    <div class="field-hint">上游测速目标（任一 2xx/3xx 即视为代理可用），1~6 个 http(s) 地址</div>
                     <div class="field-error"></div>
                   </div>
                 </div>

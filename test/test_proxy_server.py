@@ -2,7 +2,7 @@
 """代理网关测试（helper/proxy_server.py，v3.5）
 
 覆盖：
-  - 协议类型匹配、负载均衡策略（优先搜索引擎/低延迟/轮询/随机/冷却）
+  - 协议类型匹配、负载均衡策略（低延迟/轮询/随机/冷却）
   - 状态结构
   - HTTP CONNECT 转发（本地假上游代理）
   - SOCKS5 CONNECT 转发（本地假上游 SOCKS5）
@@ -117,28 +117,25 @@ class SelectionTest(unittest.TestCase):
         self.assertTrue(ps.ProxyServerManager._match_type(["socks5", "socks5tohttps"], "socks5"))
         self.assertFalse(ps.ProxyServerManager._match_type(None, "socks5"))
 
-    def test_pick_prefers_search_then_latency(self):
-        self.manager._prefer_search = True
+    def test_pick_prefers_lowest_latency(self):
         self.manager._candidates = {"http": [
-            {"proxy": "slow-nosearch", "latency_ms": 50, "search_hits": 0, "cooldown": 0},
-            {"proxy": "fast-search", "latency_ms": 300, "search_hits": 1, "cooldown": 0},
+            {"proxy": "slow", "latency_ms": 300, "cooldown": 0},
+            {"proxy": "fast", "latency_ms": 50, "cooldown": 0},
         ]}
-        self.assertEqual(self.manager._pick("http")["proxy"], "fast-search")
-        self.manager._prefer_search = False
-        self.assertEqual(self.manager._pick("http")["proxy"], "slow-nosearch")
+        self.assertEqual(self.manager._pick("http")["proxy"], "fast")
 
     def test_pick_skips_cooldown(self):
         self.manager._candidates = {"http": [
-            {"proxy": "cool", "latency_ms": 1, "search_hits": 0, "cooldown": time.time() + 300},
-            {"proxy": "ok", "latency_ms": 100, "search_hits": 0, "cooldown": 0},
+            {"proxy": "cool", "latency_ms": 1, "cooldown": time.time() + 300},
+            {"proxy": "ok", "latency_ms": 100, "cooldown": 0},
         ]}
         self.assertEqual(self.manager._pick("http")["proxy"], "ok")
 
     def test_pick_round_robin(self):
         self.manager._strategy = "round_robin"
         self.manager._candidates = {"http": [
-            {"proxy": "a", "latency_ms": 10, "search_hits": 0, "cooldown": 0},
-            {"proxy": "b", "latency_ms": 20, "search_hits": 0, "cooldown": 0},
+            {"proxy": "a", "latency_ms": 10, "cooldown": 0},
+            {"proxy": "b", "latency_ms": 20, "cooldown": 0},
         ]}
         first = self.manager._pick("http")["proxy"]
         second = self.manager._pick("http")["proxy"]
@@ -148,27 +145,11 @@ class SelectionTest(unittest.TestCase):
         self.manager._candidates = {"http": []}
         self.assertIsNone(self.manager._pick("http"))
 
-    def test_pick_many_target_google_prefers_google_capable(self):
-        self.manager._prefer_search = True
-        self.manager._test_urls = ["https://www.baidu.com", "https://www.google.com"]
-        self.manager._candidates = {"http": [
-            {"proxy": "baidu-only", "latency_ms": 100, "search_hits": 1,
-             "search_ok": {"https://www.baidu.com": True, "https://www.google.com": False},
-             "cooldown": 0, "failures": 0},
-            {"proxy": "google-ok", "latency_ms": 900, "search_hits": 1,
-             "search_ok": {"https://www.baidu.com": False, "https://www.google.com": True},
-             "cooldown": 0, "failures": 0},
-        ]}
-        ordered = self.manager._pick_many("http", target="www.google.com")
-        self.assertEqual(ordered[0], "google-ok")
-        ordered_baidu = self.manager._pick_many("http", target="www.baidu.com")
-        self.assertEqual(ordered_baidu[0], "baidu-only")
-
     def test_status_shape(self):
         self.manager._read_config()
         status = self.manager.status()
         for field in ("enabled", "running", "listeners", "ports", "strategy",
-                      "prefer_search", "candidates_count", "stats", "candidates"):
+                      "candidates_count", "stats", "candidates"):
             self.assertIn(field, status)
         self.assertIn("http", status["listeners"])
         self.assertIn("socks5", status["listeners"])

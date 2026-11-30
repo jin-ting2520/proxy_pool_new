@@ -849,7 +849,7 @@ def api_proxy_server():
     conf = ConfigHandler()
     config = {}
     for key in ("PROXY_SERVER_ENABLED", "PROXY_SERVER_HTTP_PORT", "PROXY_SERVER_SOCKS5_PORT",
-                 "PROXY_SERVER_STRATEGY", "PROXY_SERVER_PREFER_SEARCH",
+                 "PROXY_SERVER_STRATEGY",
                  "PROXY_SERVER_REFRESH_SECONDS", "PROXY_SERVER_MAX_CANDIDATES",
                  "PROXY_SERVER_TEST_URLS"):
         try:
@@ -874,7 +874,6 @@ def api_proxy_server_save():
         "http_port": "PROXY_SERVER_HTTP_PORT",
         "socks5_port": "PROXY_SERVER_SOCKS5_PORT",
         "strategy": "PROXY_SERVER_STRATEGY",
-        "prefer_search": "PROXY_SERVER_PREFER_SEARCH",
         "refresh_seconds": "PROXY_SERVER_REFRESH_SECONDS",
         "max_candidates": "PROXY_SERVER_MAX_CANDIDATES",
         "test_urls": "PROXY_SERVER_TEST_URLS",

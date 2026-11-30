@@ -252,14 +252,12 @@ CONFIG_SCHEMA = [
     {"key": "PROXY_SERVER_STRATEGY", "label": "负载均衡策略", "group": "proxy_server", "type": "select",
      "options": ["least_latency", "round_robin", "random"],
      "description": "least_latency=优先低延迟，round_robin=轮询，random=随机"},
-    {"key": "PROXY_SERVER_PREFER_SEARCH", "label": "优先搜索引擎可用代理", "group": "proxy_server", "type": "bool",
-     "description": "开启后优先选择能访问百度/Google 等搜索引擎的上游代理（测速目标可配置）"},
     {"key": "PROXY_SERVER_REFRESH_SECONDS", "label": "上游测速间隔(秒)", "group": "proxy_server", "type": "int",
-     "min": 10, "max": 600, "description": "定期对候选代理做延迟/搜索引擎可用性检测"},
+     "min": 10, "max": 600, "description": "定期对候选代理做延迟/可用性检测"},
     {"key": "PROXY_SERVER_MAX_CANDIDATES", "label": "每协议候选上限", "group": "proxy_server", "type": "int",
      "min": 5, "max": 500, "description": "参与测速与负载均衡的候选代理数量上限"},
-    {"key": "PROXY_SERVER_TEST_URLS", "label": "测速/搜索引擎目标", "group": "proxy_server", "type": "json",
-     "description": "JSON 数组，对每个候选代理依次访问，任一 2xx/3xx 即可用；可访问的地址会作为优先级依据"},
+    {"key": "PROXY_SERVER_TEST_URLS", "label": "上游测速目标", "group": "proxy_server", "type": "json",
+     "description": "JSON 数组，对每个候选代理访问测速；任一返回 2xx/3xx 即视为代理可用"},
     {"key": "ALERT_ENABLED", "label": "启用告警", "group": "alert", "type": "bool",
      "description": "代理池过小或抓取源连续失败时通过 Webhook 推送告警"},
     {"key": "ALERT_WEBHOOK_URL", "label": "告警 Webhook", "group": "alert", "type": "string",
@@ -308,7 +306,6 @@ _ATTRIBUTE_ALIASES = {
     "proxyServerHttpPort": "PROXY_SERVER_HTTP_PORT",
     "proxyServerSocks5Port": "PROXY_SERVER_SOCKS5_PORT",
     "proxyServerStrategy": "PROXY_SERVER_STRATEGY",
-    "proxyServerPreferSearch": "PROXY_SERVER_PREFER_SEARCH",
     "proxyServerRefreshSeconds": "PROXY_SERVER_REFRESH_SECONDS",
     "proxyServerMaxCandidates": "PROXY_SERVER_MAX_CANDIDATES",
     "proxyServerTestUrls": "PROXY_SERVER_TEST_URLS",
@@ -516,9 +513,9 @@ class ConfigHandler(withMetaclass(Singleton)):
                         raise ConfigError("地区查询服务必须包含 name", key)
             if key == "PROXY_SERVER_TEST_URLS":
                 if not isinstance(value, list) or not value:
-                    raise ConfigError("测速/搜索引擎目标必须是 JSON 数组", key)
+                    raise ConfigError("上游测速目标必须是 JSON 数组", key)
                 if len(value) > 6:
-                    raise ConfigError("测速/搜索引擎目标最多 6 个", key)
+                    raise ConfigError("上游测速目标最多 6 个", key)
                 for url in value:
                     if not isinstance(url, str) or not url.startswith(("http://", "https://")):
                         raise ConfigError("测速目标必须是 http(s) 地址", key)

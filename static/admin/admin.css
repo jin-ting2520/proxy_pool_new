@@ -627,10 +627,6 @@ select option { background: #101a2f; color: var(--text); }
 .ps-form .form-grid { gap: 11px; }
 .ps-candidates-card { min-width: 0; }
 .ps-candidate-table { min-width: 760px; }
-.ps-check { font-weight: 700; }
-.ps-check.ok { color: var(--ok); }
-.ps-check.bad { color: var(--danger); }
-.ps-check.idle { color: var(--text-faint); font-weight: 400; }
 @media (max-width: 1180px) {
   .ps-layout { grid-template-columns: minmax(0, 1fr); }
 }

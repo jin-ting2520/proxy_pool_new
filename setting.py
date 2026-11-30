@@ -34,7 +34,7 @@ BANNER = r"""
 ****************************************************************
 """
 
-VERSION = "3.6.2"
+VERSION = "3.6.3"
 
 # ############### server config ###############
 HOST = "0.0.0.0"
@@ -147,22 +147,20 @@ MAX_FAIL_COUNT = 3
 POOL_SIZE_MIN = 2000
 
 # ############# 代理网关（HTTP / SOCKS5 代理服务器） #################
-# 从代理池筛选有效代理作为上游，对百度/Google 等目标测速后做负载均衡，对外提供本地代理端口。
+# 从代理池筛选有效代理作为上游，做延迟测速后做负载均衡，对外提供本地代理端口。
 PROXY_SERVER_ENABLED = False
 # 端口需落在 Compose 已发布的端口范围内（HTTP 8890-8899 / SOCKS5 10890-10899）
 PROXY_SERVER_HTTP_PORT = 8899
 PROXY_SERVER_SOCKS5_PORT = 10899
 # 负载均衡策略：least_latency / round_robin / random
 PROXY_SERVER_STRATEGY = "least_latency"
-# 是否优先选择「百度/Google 等搜索引擎可访问」的上游代理
-PROXY_SERVER_PREFER_SEARCH = True
-# 上游测速/搜索引擎可用性检测间隔（秒）与每协议候选上限
+# 上游测速间隔（秒）与每协议候选上限
 PROXY_SERVER_REFRESH_SECONDS = 60
 PROXY_SERVER_MAX_CANDIDATES = 100
-# 测速/搜索引擎检测目标（百度、Google 可访问性会作为优先级；任一通过即可用）
+# 上游测速目标（任一返回 2xx/3xx 即代表代理可用，用于延迟与可用性判断）
 PROXY_SERVER_TEST_URLS = [
-    "https://www.baidu.com",
-    "https://www.google.com",
+    "http://www.msftconnecttest.com/connecttest.txt",
+    "https://www.microsoft.com",
 ]
 
 # ############# 抓取源可用性检测 #################
