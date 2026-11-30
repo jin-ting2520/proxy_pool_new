@@ -358,7 +358,6 @@ class ProxyServerManager(object):
                 logger.warning("代理网关测速失败 %s: %s", protocol, exc)
                 results = {}
             now = time.time()
-            entries = []
             with self._lock:
                 for addr in candidates:
                     item = results.get(addr) or {}
@@ -375,11 +374,19 @@ class ProxyServerManager(object):
                         "ok": ok, "search_ok": search_ok,
                         "search_hits": sum(1 for value in search_ok.values() if value),
                         "failures": failures, "cooldown": cooldown,
-                        "checked_at": _now(),
+                        "checked_at": _now(), "checked_epoch": now,
                     }
                     self._scores[addr] = score
-                    if score["cooldown"] <= now:
-                        entries.append(score)
+                # 保留最近 15 分钟内测速过的所有候选（轮换采样累积覆盖），而不是只保留本轮样本
+                entries = []
+                for score in self._scores.values():
+                    if score.get("protocol") != protocol:
+                        continue
+                    if now - float(score.get("checked_epoch") or 0) > 900:
+                        continue
+                    if float(score.get("cooldown") or 0) > now:
+                        continue
+                    entries.append(dict(score))
             def sort_key(item):
                 search_pref = -int(item.get("search_hits") or 0) if self._prefer_search else 0
                 return (search_pref,
@@ -438,7 +445,7 @@ class ProxyServerManager(object):
             return addr, {"ok": ok, "latency_ms": latency, "search_ok": search_ok}
 
         # 单轮最多采样 40 个，保证刷新周期可控（测速在后台线程运行）
-        sample = candidates[: min(self._max_candidates, 40)]
+        sample = candidates[: min(max(self._max_candidates, 80), 80)]
         tasks = [probe_once(addr) for addr in sample]
         output = {}
         for addr, result in await asyncio.gather(*tasks):
