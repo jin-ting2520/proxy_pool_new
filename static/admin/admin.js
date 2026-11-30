@@ -3785,7 +3785,7 @@
     var tbody = el('proxy-server-candidate-tbody');
     var meta = el('proxy-server-candidates-meta');
     if (head) {
-      head.innerHTML = '<th>代理</th><th>协议</th><th>延迟(ms)</th>' +
+      head.innerHTML = '<th>代理</th><th>协议</th><th>地区</th><th>延迟(ms)</th>' +
         searchUrls.map(function (url) {
           return '<th title="' + esc(url) + '">' + esc(searchTargetLabel(url)) + '</th>';
         }).join('') +
@@ -3810,7 +3810,7 @@
     }
     if (!tbody) return;
     if (!list.length) {
-      tbody.innerHTML = emptyRow(6 + searchUrls.length,
+      tbody.innerHTML = emptyRow(7 + searchUrls.length,
         '暂无通过百度/Google 可用性测试的候选（未通过的代理不会进入负载均衡）');
       return;
     }
@@ -3830,6 +3830,7 @@
       return '<tr>' +
         '<td><span class="mono">' + esc(dash(item.proxy)) + '</span></td>' +
         '<td><span class="tag">' + esc(dash(item.protocol)) + '</span></td>' +
+        '<td>' + esc(dash(item.region)) + '</td>' +
         '<td class="nowrap">' + latency + '</td>' +
         searchCells +
         '<td class="nowrap">' + fmtNum(item.failures || 0) + '</td>' +

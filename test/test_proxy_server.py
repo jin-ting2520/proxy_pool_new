@@ -12,6 +12,7 @@ import socket
 import threading
 import time
 import unittest
+from unittest import mock
 
 import pp_test_support as support
 
@@ -154,6 +155,24 @@ class SelectionTest(unittest.TestCase):
     def test_pick_returns_none_when_empty(self):
         self.manager._candidates = {"http": []}
         self.assertIsNone(self.manager._pick("http"))
+
+    def test_load_candidates_keeps_region(self):
+        class FakeProxy(object):
+            def __init__(self, addr, proxy_type, region):
+                self.proxy = addr
+                self.proxy_type = proxy_type
+                self.region = region
+
+        class FakeHandler(object):
+            def getAll(self):
+                return [FakeProxy("1.1.1.1:8000", ["http"], "中国 北京"),
+                        FakeProxy("2.2.2.2:1080", ["socks5"], "美国")]
+
+        with mock.patch.object(ps, "ProxyHandler", FakeHandler):
+            loaded = self.manager._load_candidates("http")
+        self.assertIn("1.1.1.1:8000", loaded)
+        self.assertNotIn("2.2.2.2:1080", loaded)
+        self.assertEqual(self.manager._region_map.get("1.1.1.1:8000"), "中国 北京")
 
     def test_search_qualified_requires_all_urls(self):
         self.manager._search_urls = ["https://www.baidu.com", "https://www.google.com"]

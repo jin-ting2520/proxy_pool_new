@@ -1,4 +1,4 @@
-# ProxyPool 管理后台 API 契约（v3.6.6；兼容 v3.0/v3.1）
+# ProxyPool 管理后台 API 契约（v3.6.7；兼容 v3.0/v3.1）
 
 > 本文件是前后端并行开发的**唯一接口契约**。前端（`templates/admin.html` + `static/admin/*`）必须严格按照本契约调用接口；后端实现与本契约保持一致。
 >
@@ -588,7 +588,7 @@ POST /admin/api/sources/<name>/reset
               "socks5_connect": 0, "bytes_in": 0, "bytes_out": 0,
               "upstream_errors": 0, "active": 0, "started_at": "", "last_error": ""},
     "checked_at": "2026-11-30 17:40:00",
-    "candidates": [{"proxy": "1.2.3.4:8080", "protocol": "http", "latency_ms": 320,
+    "candidates": [{"proxy": "1.2.3.4:8080", "protocol": "http", "region": "中国 北京", "latency_ms": 320,
                     "ok": true, "failures": 0, "cooldown": 0, "checked_at": "",
                     "search_ok": {"https://www.baidu.com": true, "https://www.google.com": true}}]
   },

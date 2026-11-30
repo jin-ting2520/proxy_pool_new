@@ -173,6 +173,7 @@ class ProxyServerManager(object):
         self._last_status_write = 0
         self._refresh_running = False
         self._load_offset = {"http": 0, "socks5": 0}
+        self._region_map = {}
 
     # ------------------------------------------------------------------ #
     # 配置
@@ -346,8 +347,12 @@ class ProxyServerManager(object):
             if not self._match_type(getattr(proxy, "proxy_type", None), protocol):
                 continue
             addr = getattr(proxy, "proxy", "")
-            if addr:
-                matched.append(addr)
+            if not addr:
+                continue
+            region = str(getattr(proxy, "region", "") or "").strip()
+            if region:
+                self._region_map[addr] = region
+            matched.append(addr)
         if not matched:
             return []
         # 每轮从不同位置取样，避免长期只测到代理池开头的一小批代理
@@ -391,6 +396,7 @@ class ProxyServerManager(object):
                         "proxy": addr, "protocol": protocol,
                         "latency_ms": latency if latency is not None else old.get("latency_ms"),
                         "ok": ok, "search_ok": item.get("search_ok") or {},
+                        "region": self._region_map.get(addr, "") or old.get("region", ""),
                         "failures": failures, "cooldown": cooldown,
                         "checked_at": _now(), "checked_epoch": now,
                     }
