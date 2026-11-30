@@ -376,7 +376,8 @@ class ProxyServerManager(object):
                     if score["cooldown"] <= now:
                         entries.append(score)
             def sort_key(item):
-                return (0 if (self._prefer_search and item.get("search_hits")) else 1,
+                search_pref = -int(item.get("search_hits") or 0) if self._prefer_search else 0
+                return (search_pref,
                         item.get("latency_ms") or 999999,
                         item.get("failures") or 0)
             entries.sort(key=sort_key)
@@ -458,7 +459,7 @@ class ProxyServerManager(object):
                 self._rr[protocol] = index + 1
                 return entries[index]
             entries.sort(key=lambda item: (
-                0 if (self._prefer_search and item.get("search_hits")) else 1,
+                -int(item.get("search_hits") or 0) if self._prefer_search else 0,
                 item.get("latency_ms") or 999999,
                 item.get("failures") or 0,
             ))
@@ -482,7 +483,7 @@ class ProxyServerManager(object):
                 self._rr[protocol] = start + 1
                 return [item["proxy"] for item in ordered[:max(1, limit)]]
             entries.sort(key=lambda item: (
-                0 if (self._prefer_search and item.get("search_hits")) else 1,
+                -int(item.get("search_hits") or 0) if self._prefer_search else 0,
                 item.get("latency_ms") or 999999,
                 item.get("failures") or 0,
             ))
