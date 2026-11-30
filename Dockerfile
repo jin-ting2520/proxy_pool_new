@@ -13,7 +13,10 @@ ENV PYTHONUNBUFFERED=1 \
 COPY ./requirements.txt .
 
 RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.ustc.edu.cn/g' /etc/apk/repositories && \
-    apk add -U --no-cache tzdata musl-dev gcc libxml2-dev libxslt-dev && \
+    (apk add -U --no-cache tzdata musl-dev gcc libxml2-dev libxslt-dev || \
+     (echo 'USTC mirror unavailable, falling back to alpine default CDN' && \
+      sed -i 's/mirrors.ustc.edu.cn/dl-cdn.alpinelinux.org/g' /etc/apk/repositories && \
+      apk add -U --no-cache tzdata musl-dev gcc libxml2-dev libxslt-dev)) && \
     cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && \
     pip install --no-cache-dir -r requirements.txt && \
     apk del gcc musl-dev
