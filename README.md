@@ -36,6 +36,7 @@
 ### 平台与后台
 - 可视化管理后台（概览 / 抓取源 / 实时配置 / 代理浏览 / 运行日志）+ 登录鉴权、CSRF、登录限流、IP 白名单；默认密码改为**首次启动自动随机生成**（`data/initial_admin_password.txt`）。
 - 概览拆分为「调度器状态」与「最近运行 / 任务」；任务按时间倒序持久化，长时间抓取显示「后台运行」而非误报过期，调度器重启自动把中断任务标记失败。
+- 部署命名统一：本地 Compose 镜像/容器改为 `proxy-pool-platform:latest` / `proxy-pool-platform`，Redis 容器为 `proxy-pool-platform-redis`；Docker Hub 镜像为 `docker.io/ywtm/proxy-pool-platform:latest`。
 - 代理生命周期大图：顶部各启用源全部抓取量 → 中央「所有抓取代理」池 → 周围各源有效代理池 → 灰色无效/失效池 → 清除出口，粒子动效 + tooltip。
 - 实时配置中心（运行期 > 环境变量 > setting.py）与配置元数据驱动的后台表单；上游代理健康检查与自动降级（上游不可用时源检测标记降级、抓取跳过代理源、页面告警）。
 

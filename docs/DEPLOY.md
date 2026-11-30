@@ -158,3 +158,27 @@ cd /proxy-pool-new && python proxyPool.py source-check # 立即检测（也可�
 - [ ] `ADMIN_ALLOW_IPS` 配置管理后台来源 IP（直连时有效；代理后需开 `ADMIN_TRUST_PROXY_HEADERS`）
 - [ ] 定期备份 `redis-data/`；日志按天滚动
 - [ ] 抓取源只添加可信 URL（默认禁止访问内网地址，防 SSRF）
+
+
+---
+
+## 容器/镜像更名迁移记录（v3.4.2）
+
+原命名（`proxy_pool_new` 时期）→ 新命名：
+
+| 项目 | 旧 | 新 |
+| --- | --- | --- |
+| 本地 Compose 镜像 | `proxy_pool_new:latest` | `proxy-pool-platform:latest` |
+| 应用容器 | `proxy_pool_new` | `proxy-pool-platform` |
+| Redis 容器 | `proxy_pool_redis` | `proxy-pool-platform-redis` |
+| Docker Hub 镜像 | `docker.io/ywtm/proxy_pool_new:latest` | `docker.io/ywtm/proxy-pool-platform:latest` |
+
+平滑迁移顺序（已按此执行，服务只出现秒级重建窗口，Redis 数据卷 `./redis-data` 不变）：
+
+1. `docker compose build proxy_pool` 先构建新镜像（旧容器继续运行）；
+2. 停止旧应用容器 → `docker compose up -d --no-deps --force-recreate proxy_pool` 创建 `proxy-pool-platform` → 轮询 `/health`（status ok、redis true、version 匹配）与容器 health；
+3. `docker compose up -d --no-deps redis` 重建 Redis 为 `proxy-pool-platform-redis` → `redis-cli ping` + 应用 `/health` 恢复检查 + 池子数量核对；
+4. 确认新旧容器/镜像清理（旧容器已由 Compose 回收，旧镜像手动删除）；
+5. `/root/redeploy_proxy_pool.sh` 已更新为新容器名并加入「容器 health + /health 的 status/redis 双条件」健康等待，后续部署沿用。
+
+> 服务器目录 `/opt/proxy_pool_new`、Compose 项目名、Compose service key（`proxy_pool` / `redis`）保持不变，避免不必要的数据/网络迁移；对外标识已是统一后的名称。
