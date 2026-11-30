@@ -40,6 +40,7 @@ STATUS_TTL = 120
 MAX_HEADER_BYTES = 64 * 1024
 CONNECT_TIMEOUT = 5
 RELAY_TIMEOUT = 120
+FALLBACK_TEST_URL = "http://www.msftconnecttest.com/connecttest.txt"
 HTTP_PORTS = (8890, 8899)
 SOCKS5_PORTS = (10890, 10899)
 STRATEGIES = ("least_latency", "round_robin", "random")
@@ -434,6 +435,17 @@ class ProxyServerManager(object):
                                             latency = int((time.time() - started) * 1000)
                             except Exception:
                                 search_ok[url] = False
+                        # 搜索引擎目标都不可达时，用通用目标兜底判断代理本身是否可用
+                        # （仍会保留 search_ok 结果，因此百度/Google 优先级不受影响）
+                        if not ok:
+                            try:
+                                async with session.get(FALLBACK_TEST_URL, allow_redirects=True) as response:
+                                    if 200 <= response.status < 400:
+                                        ok = True
+                                        if latency is None:
+                                            latency = int((time.time() - started) * 1000)
+                            except Exception:
+                                pass
                 except Exception:
                     pass
                 finally:
