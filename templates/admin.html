@@ -98,6 +98,15 @@
           </span>
           <span>代理浏览</span>
         </a>
+        <a class="nav-item" href="#/proxy-server" data-route="proxy-server">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3.5" y="4" width="17" height="6" rx="1.6"/><rect x="3.5" y="14" width="17" height="6" rx="1.6"/>
+              <path d="M7 7h.01M7 17h.01"/><path d="M11 7h6M11 17h6"/>
+            </svg>
+          </span>
+          <span>代理服务器</span>
+        </a>
         <a class="nav-item" href="#/logs" data-route="logs">
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
@@ -355,6 +364,103 @@
               </table>
             </div>
             <div class="pager" id="proxy-pager"></div>
+          </div>
+        </section>
+
+        <!-- ==================== 代理服务器（网关） ==================== -->
+        <section class="page hidden" id="page-proxy-server">
+          <div class="page-head">
+            <div>
+              <h2>代理服务器</h2>
+              <p class="page-sub" id="proxy-server-meta">--</p>
+            </div>
+            <div class="toolbar">
+              <button type="button" class="btn btn-ghost" id="btn-ps-refresh">刷新</button>
+              <button type="button" class="btn btn-ghost" id="btn-ps-test-now" title="立即对候选代理重新测速（调度器执行，约 10~30 秒后更新）">立即测速刷新</button>
+              <button type="button" class="btn btn-ghost" id="btn-ps-reset">恢复默认</button>
+              <button type="button" class="btn btn-primary" id="btn-ps-save">保存配置</button>
+            </div>
+          </div>
+          <div class="ps-notice hidden" id="proxy-server-offline" role="alert">调度器未运行，网关由调度器进程托管；可先编辑并保存配置，调度器启动后自动生效。</div>
+          <div class="ps-status-grid" id="proxy-server-status">
+            <div class="placeholder">加载中…</div>
+          </div>
+          <div class="ps-layout">
+            <div class="card ps-config-card">
+              <div class="card-head"><h3>网关配置</h3><span class="card-sub">保存后 1~2 秒热生效</span></div>
+              <div class="form ps-form" id="proxy-server-form">
+                <div class="form-grid">
+                  <div class="field">
+                    <div class="field-label">启用网关</div>
+                    <label class="switch"><input type="checkbox" id="ps-enabled"><span class="slider"></span><span class="switch-text">由调度器监听 HTTP / SOCKS5 代理端口</span></label>
+                    <div class="field-error"></div>
+                  </div>
+                  <div class="field">
+                    <div class="field-label">负载均衡策略</div>
+                    <select id="ps-strategy">
+                      <option value="least_latency">最低延迟优先（least_latency）</option>
+                      <option value="round_robin">轮询（round_robin）</option>
+                      <option value="random">随机（random）</option>
+                    </select>
+                    <div class="field-hint">按所选策略从候选代理中挑选上游</div>
+                    <div class="field-error"></div>
+                  </div>
+                  <div class="field">
+                    <div class="field-label">HTTP 代理端口</div>
+                    <input type="number" id="ps-http-port" min="8890" max="8899" step="1">
+                    <div class="field-hint">需在 8890-8899（Docker 已发布）</div>
+                    <div class="field-error"></div>
+                  </div>
+                  <div class="field">
+                    <div class="field-label">SOCKS5 代理端口</div>
+                    <input type="number" id="ps-socks5-port" min="10890" max="10899" step="1">
+                    <div class="field-hint">需在 10890-10899（Docker 已发布）</div>
+                    <div class="field-error"></div>
+                  </div>
+                  <div class="field">
+                    <div class="field-label">优先搜索引擎可用代理</div>
+                    <label class="switch"><input type="checkbox" id="ps-prefer-search"><span class="slider"></span><span class="switch-text">优先选择能访问百度/Google 等目标的代理</span></label>
+                    <div class="field-error"></div>
+                  </div>
+                  <div class="field">
+                    <div class="field-label">测速间隔（秒）</div>
+                    <input type="number" id="ps-refresh-seconds" min="10" max="600" step="1">
+                    <div class="field-hint">10 ~ 600 秒，定期重新测速上游候选</div>
+                    <div class="field-error"></div>
+                  </div>
+                  <div class="field">
+                    <div class="field-label">每协议候选上限</div>
+                    <input type="number" id="ps-max-candidates" min="5" max="500" step="1">
+                    <div class="field-hint">5 ~ 500 个，参与测速与负载均衡</div>
+                    <div class="field-error"></div>
+                  </div>
+                  <div class="field span-2">
+                    <div class="field-label">测速 / 搜索引擎目标（JSON 数组）</div>
+                    <textarea id="ps-test-urls" rows="3" spellcheck="false" placeholder='["https://www.baidu.com", "https://www.google.com"]'></textarea>
+                    <div class="field-hint">JSON 字符串数组，1~6 个 http(s) 地址；任一 2xx/3xx 视为可用，可访问的地址会作为优先依据</div>
+                    <div class="field-error"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="card ps-candidates-card">
+              <div class="card-head"><h3>候选代理</h3><span class="card-sub" id="proxy-server-candidates-meta">--</span></div>
+              <div class="table-wrap">
+                <table class="data-table ps-candidate-table">
+                  <thead>
+                    <tr id="proxy-server-candidate-head">
+                      <th>代理</th>
+                      <th>协议</th>
+                      <th>延迟(ms)</th>
+                      <th>连续失败</th>
+                      <th>冷却</th>
+                      <th>最近测速</th>
+                    </tr>
+                  </thead>
+                  <tbody id="proxy-server-candidate-tbody"></tbody>
+                </table>
+              </div>
+            </div>
           </div>
         </section>
 
