@@ -171,6 +171,7 @@ class ProxyServerManager(object):
         }
         self._last_refresh = 0
         self._last_status_write = 0
+        self._refresh_running = False
 
     # ------------------------------------------------------------------ #
     # 配置
@@ -227,16 +228,33 @@ class ProxyServerManager(object):
                 self._read_config()
                 self._apply_listeners()
                 force = self._consume_refresh_flag()
-                if self._enabled and (force or time.time() - self._last_refresh >= self._refresh_seconds):
-                    self._refresh_scores()
-                    self._last_refresh = time.time()
-                if time.time() - self._last_status_write >= 5:
+                if (self._enabled and not self._refresh_running
+                        and (force or time.time() - self._last_refresh >= self._refresh_seconds)):
+                    self._refresh_running = True
+                    threading.Thread(target=self._refresh_worker, name="proxy-server-refresh",
+                                     daemon=True).start()
+                if time.time() - self._last_status_write >= 2:
                     self._write_status()
                     self._last_status_write = time.time()
             except Exception as exc:  # noqa: BLE001 - 网关故障不能拖垮调度器
                 logger.warning("代理网关循环异常: %s", exc)
                 self._stats["last_error"] = str(exc)[:200]
             time.sleep(2)
+
+    def _refresh_worker(self):
+        """后台测速，避免阻塞监听/状态/配置热更新。"""
+        try:
+            self._refresh_scores()
+            self._last_refresh = time.time()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("代理网关测速异常: %s", exc)
+            self._stats["last_error"] = str(exc)[:200]
+        finally:
+            self._refresh_running = False
+            try:
+                self._write_status()
+            except Exception:
+                pass
 
     def _apply_listeners(self):
         with self._lock:
@@ -372,7 +390,7 @@ class ProxyServerManager(object):
         connector_type = ProxyType.HTTP if protocol == "http" else ProxyType.SOCKS5
         semaphore = asyncio.Semaphore(20)
         urls = self._test_urls or ["http://www.baidu.com"]
-        timeout = aiohttp.ClientTimeout(total=8, connect=5)
+        timeout = aiohttp.ClientTimeout(total=6, connect=4)
 
         async def probe_once(addr):
             host, port, username, password = _parse_proxy_addr(addr)
@@ -413,7 +431,9 @@ class ProxyServerManager(object):
                         pass
             return addr, {"ok": ok, "latency_ms": latency, "search_ok": search_ok}
 
-        tasks = [probe_once(addr) for addr in candidates[: self._max_candidates]]
+        # 单轮最多采样 40 个，保证刷新周期可控（测速在后台线程运行）
+        sample = candidates[: min(self._max_candidates, 40)]
+        tasks = [probe_once(addr) for addr in sample]
         output = {}
         for addr, result in await asyncio.gather(*tasks):
             output[addr] = result
