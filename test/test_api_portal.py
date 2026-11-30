@@ -169,7 +169,7 @@ class DocsAndPortalApiTest(PortalTestBase):
         self.assertIn("application/json", response.headers.get("Content-Type", ""))
         data = response.get_json()
         self.assertEqual(data["url"][0].get("作者github"),
-                         "https://github.com/jin-ting2520/proxy_pool_new")
+                         "https://github.com/jin-ting2520/proxy-pool-platform")
         self.assertEqual(len(data["url"]), 1)
         self.assertEqual(self.client.get("/docs").status_code, 404)
         response = self.client.get("/api/portal")

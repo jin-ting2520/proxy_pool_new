@@ -281,7 +281,7 @@ def portal_payload(conf=None):
             "admin": "/admin",
             "health": "/health",
             "metrics": "/metrics",
-            "github": "https://github.com/jin-ting2520/proxy_pool_new",
+            "github": "https://github.com/jin-ting2520/proxy-pool-platform",
         },
         "endpoint_groups": [
             {"title": "代理获取", "keys": ["GET", "GETTXT", "POP", "POPTXT"]},
@@ -294,7 +294,7 @@ def portal_payload(conf=None):
 
 def legacy_api_list(payload):
     """兼容旧版 GET / 返回的 JSON 结构（url/params/desc）。"""
-    result = [{"作者github": "https://github.com/jin-ting2520/proxy_pool_new"}]
+    result = [{"作者github": "https://github.com/jin-ting2520/proxy-pool-platform"}]
     for endpoint in payload.get("endpoints", []):
         result.append({
             "url": endpoint["path"],

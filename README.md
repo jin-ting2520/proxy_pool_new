@@ -1,6 +1,8 @@
 # ProxyPool · 爬虫代理 IP 池（v3.3.1 管理后台 + 代理生命周期可视化 + 配置化抓取源 + 离线地区库）
 
-本仓库 [jin-ting2520/proxy_pool_new](https://github.com/jin-ting2520/proxy_pool_new) 基于 [jhao104/proxy_pool](https://github.com/jhao104/proxy_pool) 二次开发并持续维护增强：在原有「抓取 → 校验 → 入池 → 提供 API」的基础上，持续补充**可视化管理后台**、**抓取源可用性检测与配置化**、**实时配置**、**指标统计与图表**、**健康检查/Prometheus 指标**、**可视化 API 门户**等能力。
+本仓库 [jin-ting2520/proxy-pool-platform](https://github.com/jin-ting2520/proxy-pool-platform) 基于 [jhao104/proxy_pool](https://github.com/jhao104/proxy_pool) 二次开发并持续维护增强：在原有「抓取 → 校验 → 入池 → 提供 API」的基础上，持续补充**可视化管理后台**、**抓取源可用性检测与配置化**、**实时配置**、**指标统计与图表**、**健康检查/Prometheus 指标**、**可视化 API 门户**等能力。
+
+> 仓库更名说明：本仓库原名 `proxy_pool_new`，现更名为 **`proxy-pool-platform`**（旧链接由 GitHub 自动重定向）。
 
 > 部署运维见 [docs/DEPLOY.md](docs/DEPLOY.md)，项目分析见 [docs/ANALYSIS.md](docs/ANALYSIS.md)，管理 API 契约见 [docs/ADMIN_API.md](docs/ADMIN_API.md)。
 
@@ -61,8 +63,8 @@
 ### 1. 源码运行
 
 ```bash
-git clone https://github.com/jin-ting2520/proxy_pool_new.git
-cd proxy_pool_new
+git clone https://github.com/jin-ting2520/proxy-pool-platform.git
+cd proxy-pool-platform
 pip install -r requirements.txt       # Windows 建议 Python ≤3.12（quickjs 依赖）
 cp .env.example .env 2>/dev/null || true
 
@@ -81,8 +83,8 @@ python proxyPool.py schedule
 ### 2. Docker Compose（推荐）
 
 ```bash
-git clone https://github.com/jin-ting2520/proxy_pool_new.git
-cd proxy_pool_new
+git clone https://github.com/jin-ting2520/proxy-pool-platform.git
+cd proxy-pool-platform
 cp .env.example .env          # 修改 REDIS_PASSWORD、ADMIN_PASSWORD、UPSTREAM_PROXIES
 docker compose up -d --build
 docker compose logs -f
