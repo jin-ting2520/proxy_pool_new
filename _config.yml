@@ -1,1 +1,12 @@
-theme: jekyll-theme-cayman
+title: "ProxyPool · Free Proxy Pool / 免费代理 IP 池"
+description: "ProxyPool 开源代理池平台：自动抓取、校验并对外提供代理 API，支持 HTTP / SOCKS5、可视化管理后台、代理服务器、健康检查与监控。Free proxy pool & proxy list for web scraping and crawlers."
+url: "https://jin-ting2520.github.io"
+baseurl: "/proxy-pool-platform"
+lang: zh-CN
+author: jin-ting2520
+github_username: jin-ting2520
+logo: /docs/images/admin-dashboard.png
+social:
+  name: ProxyPool
+  links:
+    - https://github.com/jin-ting2520/proxy-pool-platform

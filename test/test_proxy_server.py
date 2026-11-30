@@ -124,6 +124,16 @@ class SelectionTest(unittest.TestCase):
         ]}
         self.assertEqual(self.manager._pick("http")["proxy"], "fast")
 
+    def test_pick_ignores_search_ok(self):
+        """搜索引擎可用性仅展示，不参与负载均衡排序。"""
+        self.manager._candidates = {"http": [
+            {"proxy": "fast-no-search", "latency_ms": 20, "cooldown": 0,
+             "search_ok": {"https://www.baidu.com": False, "https://www.google.com": False}},
+            {"proxy": "slow-search", "latency_ms": 900, "cooldown": 0,
+             "search_ok": {"https://www.baidu.com": True, "https://www.google.com": True}},
+        ]}
+        self.assertEqual(self.manager._pick("http")["proxy"], "fast-no-search")
+
     def test_pick_skips_cooldown(self):
         self.manager._candidates = {"http": [
             {"proxy": "cool", "latency_ms": 1, "cooldown": time.time() + 300},
@@ -149,7 +159,7 @@ class SelectionTest(unittest.TestCase):
         self.manager._read_config()
         status = self.manager.status()
         for field in ("enabled", "running", "listeners", "ports", "strategy",
-                      "candidates_count", "stats", "candidates"):
+                      "test_urls", "search_urls", "candidates_count", "stats", "candidates"):
             self.assertIn(field, status)
         self.assertIn("http", status["listeners"])
         self.assertIn("socks5", status["listeners"])

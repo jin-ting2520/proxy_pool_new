@@ -258,6 +258,8 @@ CONFIG_SCHEMA = [
      "min": 5, "max": 500, "description": "参与测速与负载均衡的候选代理数量上限"},
     {"key": "PROXY_SERVER_TEST_URLS", "label": "上游测速目标", "group": "proxy_server", "type": "json",
      "description": "JSON 数组，对每个候选代理访问测速；任一返回 2xx/3xx 即视为代理可用"},
+    {"key": "PROXY_SERVER_SEARCH_TEST_URLS", "label": "搜索引擎可用性测试地址", "group": "proxy_server",
+     "type": "json", "description": "JSON 数组；仅用于在候选表展示百度/Google 可达性，不参与负载均衡排序"},
     {"key": "ALERT_ENABLED", "label": "启用告警", "group": "alert", "type": "bool",
      "description": "代理池过小或抓取源连续失败时通过 Webhook 推送告警"},
     {"key": "ALERT_WEBHOOK_URL", "label": "告警 Webhook", "group": "alert", "type": "string",
@@ -309,6 +311,7 @@ _ATTRIBUTE_ALIASES = {
     "proxyServerRefreshSeconds": "PROXY_SERVER_REFRESH_SECONDS",
     "proxyServerMaxCandidates": "PROXY_SERVER_MAX_CANDIDATES",
     "proxyServerTestUrls": "PROXY_SERVER_TEST_URLS",
+    "proxyServerSearchTestUrls": "PROXY_SERVER_SEARCH_TEST_URLS",
     "httpsCheckUrls": "HTTPS_CHECK_URLS",
     "useProxy": "USE_PROXY",
     "proxies": "PROXIES",
@@ -511,14 +514,15 @@ class ConfigHandler(withMetaclass(Singleton)):
                         raise ConfigError("地区查询服务 type 必须是 %s 之一" % "/".join(sorted(allowed)), key)
                     if not isinstance(item.get("name") or "", str):
                         raise ConfigError("地区查询服务必须包含 name", key)
-            if key == "PROXY_SERVER_TEST_URLS":
+            if key in ("PROXY_SERVER_TEST_URLS", "PROXY_SERVER_SEARCH_TEST_URLS"):
+                label = "上游测速目标" if key == "PROXY_SERVER_TEST_URLS" else "搜索引擎可用性测试地址"
                 if not isinstance(value, list) or not value:
-                    raise ConfigError("上游测速目标必须是 JSON 数组", key)
+                    raise ConfigError("%s 必须是 JSON 数组" % label, key)
                 if len(value) > 6:
-                    raise ConfigError("上游测速目标最多 6 个", key)
+                    raise ConfigError("%s最多 6 个" % label, key)
                 for url in value:
                     if not isinstance(url, str) or not url.startswith(("http://", "https://")):
-                        raise ConfigError("测速目标必须是 http(s) 地址", key)
+                        raise ConfigError("%s必须是 http(s) 地址" % label, key)
             if key in ("HTTP_CHECK_URLS", "HTTPS_CHECK_URLS"):
                 if not isinstance(value, list) or not value:
                     raise ConfigError("校验地址列表必须是 JSON 数组", key)

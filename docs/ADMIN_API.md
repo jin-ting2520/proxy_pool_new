@@ -1,4 +1,4 @@
-# ProxyPool 管理后台 API 契约（v3.6.3；兼容 v3.0/v3.1）
+# ProxyPool 管理后台 API 契约（v3.6.4；兼容 v3.0/v3.1）
 
 > 本文件是前后端并行开发的**唯一接口契约**。前端（`templates/admin.html` + `static/admin/*`）必须严格按照本契约调用接口；后端实现与本契约保持一致。
 >
@@ -564,7 +564,7 @@ POST /admin/api/sources/<name>/reset
 
 ## 16. v3.5.0 代理服务器（网关）
 
-代理网关运行在调度器进程内，从有效代理池筛选 HTTP/SOCKS5 上游，做延迟与可用性测速后负载均衡，对外提供本地 HTTP/SOCKS5 代理端口。
+代理网关运行在调度器进程内，从有效代理池筛选 HTTP/SOCKS5 上游，做延迟与可用性测速后负载均衡，对外提供本地 HTTP/SOCKS5 代理端口；页面额外展示百度/Google 可用性测试结果（仅展示，不参与负载均衡优先级）。
 
 ### 16.1 状态与配置
 
@@ -580,6 +580,7 @@ POST /admin/api/sources/<name>/reset
               "http_range": [8890, 8899], "socks5_range": [10890, 10899]},
     "strategy": "least_latency",
     "test_urls": ["http://www.msftconnecttest.com/connecttest.txt", "https://www.microsoft.com"],
+    "search_urls": ["https://www.baidu.com", "https://www.google.com"],
     "refresh_seconds": 60,
     "candidates_count": {"http": 100, "socks5": 100},
     "stats": {"connections": 0, "http_plain": 0, "http_connect": 0,
@@ -587,7 +588,8 @@ POST /admin/api/sources/<name>/reset
               "upstream_errors": 0, "active": 0, "started_at": "", "last_error": ""},
     "checked_at": "2026-11-30 17:40:00",
     "candidates": [{"proxy": "1.2.3.4:8080", "protocol": "http", "latency_ms": 320,
-                    "ok": true, "failures": 0, "cooldown": 0, "checked_at": ""}]
+                    "ok": true, "failures": 0, "cooldown": 0, "checked_at": "",
+                    "search_ok": {"https://www.baidu.com": true, "https://www.google.com": false}}]
   },
   "config": {"PROXY_SERVER_ENABLED": false, "PROXY_SERVER_HTTP_PORT": 8899, "...": "..."},
   "port_ranges": {"http": [8890, 8899], "socks5": [10890, 10899]},
@@ -599,7 +601,7 @@ POST /admin/api/sources/<name>/reset
 
 `PUT /admin/api/proxy-server`（登录态 + CSRF）
 
-请求字段（均可选，至少一个）：`enabled(bool)`, `http_port(8890-8899)`, `socks5_port(10890-10899)`, `strategy(least_latency/round_robin/random)`, `refresh_seconds(10-600)`, `max_candidates(5-500)`, `test_urls(string[])`（普通测速目标）。
+请求字段（均可选，至少一个）：`enabled(bool)`, `http_port(8890-8899)`, `socks5_port(10890-10899)`, `strategy(least_latency/round_robin/random)`, `refresh_seconds(10-600)`, `max_candidates(5-500)`, `test_urls(string[])`（普通上游测速目标）、`search_test_urls(string[])`（百度/Google 可用性测试地址，仅展示不参与排序）。
 配置写入实时配置中心，调度器 1~2 秒内热更新监听端口/策略。
 
 ### 16.3 立即测速刷新
@@ -608,4 +610,4 @@ POST /admin/api/sources/<name>/reset
 
 ### 16.4 相关配置项
 
-`PROXY_SERVER_ENABLED` / `PROXY_SERVER_HTTP_PORT` / `PROXY_SERVER_SOCKS5_PORT` / `PROXY_SERVER_STRATEGY` / `PROXY_SERVER_REFRESH_SECONDS` / `PROXY_SERVER_MAX_CANDIDATES` / `PROXY_SERVER_TEST_URLS`。
+`PROXY_SERVER_ENABLED` / `PROXY_SERVER_HTTP_PORT` / `PROXY_SERVER_SOCKS5_PORT` / `PROXY_SERVER_STRATEGY` / `PROXY_SERVER_REFRESH_SECONDS` / `PROXY_SERVER_MAX_CANDIDATES` / `PROXY_SERVER_TEST_URLS` / `PROXY_SERVER_SEARCH_TEST_URLS`。

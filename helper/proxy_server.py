@@ -155,6 +155,7 @@ class ProxyServerManager(object):
         self._enabled = False
         self._strategy = "least_latency"
         self._test_urls = []
+        self._search_urls = []
         self._refresh_seconds = 60
         self._max_candidates = 100
         self._listeners = {"http": {"running": False, "port": 0, "error": ""},
@@ -207,7 +208,19 @@ class ProxyServerManager(object):
             self._test_urls = [str(item).strip() for item in urls
                                if isinstance(item, str) and item.strip()][:6]
         else:
-            self._test_urls = ["https://www.baidu.com", "https://www.google.com"]
+            self._test_urls = ["http://www.msftconnecttest.com/connecttest.txt"]
+
+        search_urls = conf.proxyServerSearchTestUrls
+        if isinstance(search_urls, str):
+            try:
+                search_urls = json.loads(search_urls)
+            except Exception:
+                search_urls = None
+        if isinstance(search_urls, list) and search_urls:
+            self._search_urls = [str(item).strip() for item in search_urls
+                                 if isinstance(item, str) and item.strip()][:6]
+        else:
+            self._search_urls = ["https://www.baidu.com", "https://www.google.com"]
 
     # ------------------------------------------------------------------ #
     # 生命周期
@@ -368,7 +381,8 @@ class ProxyServerManager(object):
                     score = {
                         "proxy": addr, "protocol": protocol,
                         "latency_ms": latency if latency is not None else old.get("latency_ms"),
-                        "ok": ok, "failures": failures, "cooldown": cooldown,
+                        "ok": ok, "search_ok": item.get("search_ok") or {},
+                        "failures": failures, "cooldown": cooldown,
                         "checked_at": _now(), "checked_epoch": now,
                     }
                     self._scores[addr] = score
@@ -408,6 +422,7 @@ class ProxyServerManager(object):
             started = time.time()
             ok = False
             latency = None
+            search_ok = {}
             connector = None
             async with semaphore:
                 try:
@@ -423,6 +438,14 @@ class ProxyServerManager(object):
                                             latency = int((time.time() - started) * 1000)
                             except Exception:
                                 pass
+                        # 百度/Google 可用性仅用于展示，不作为选择/排序依据
+                        if ok and self._search_urls:
+                            for search_url in self._search_urls:
+                                try:
+                                    async with session.get(search_url, allow_redirects=True) as response:
+                                        search_ok[search_url] = 200 <= response.status < 400
+                                except Exception:
+                                    search_ok[search_url] = False
                         # 测速目标都不可达时再用通用目标兜底判断代理本身是否可用
                         if not ok:
                             try:
@@ -441,7 +464,7 @@ class ProxyServerManager(object):
                             connector.close()
                     except Exception:
                         pass
-            return addr, {"ok": ok, "latency_ms": latency}
+            return addr, {"ok": ok, "latency_ms": latency, "search_ok": search_ok}
 
         # 单轮最多采样 40 个，保证刷新周期可控（测速在后台线程运行）
         sample = candidates[: min(max(self._max_candidates, 80), 80)]
@@ -775,6 +798,7 @@ class ProxyServerManager(object):
                           "http_range": list(HTTP_PORTS), "socks5_range": list(SOCKS5_PORTS)},
                 "strategy": self._strategy,
                 "test_urls": list(self._test_urls),
+                "search_urls": list(self._search_urls),
                 "refresh_seconds": self._refresh_seconds,
                 "candidates_count": {key: len(value) for key, value in self._candidates.items()},
                 "stats": dict(self._stats),

@@ -435,6 +435,12 @@
                     <div class="field-hint">上游测速目标（任一 2xx/3xx 即视为代理可用），1~6 个 http(s) 地址</div>
                     <div class="field-error"></div>
                   </div>
+                  <div class="field span-2">
+                    <div class="field-label">搜索引擎可用性测试地址（JSON 数组，仅展示）</div>
+                    <textarea id="ps-search-test-urls" rows="2" spellcheck="false" placeholder='["https://www.baidu.com", "https://www.google.com"]'></textarea>
+                    <div class="field-hint">仅测试并展示候选代理对搜索引擎的可用性，不影响负载均衡与排序（仍按延迟）；1~6 个 http(s) 地址</div>
+                    <div class="field-error"></div>
+                  </div>
                 </div>
               </div>
             </div>

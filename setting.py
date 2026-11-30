@@ -34,7 +34,7 @@ BANNER = r"""
 ****************************************************************
 """
 
-VERSION = "3.6.3"
+VERSION = "3.6.4"
 
 # ############### server config ###############
 HOST = "0.0.0.0"
@@ -161,6 +161,11 @@ PROXY_SERVER_MAX_CANDIDATES = 100
 PROXY_SERVER_TEST_URLS = [
     "http://www.msftconnecttest.com/connecttest.txt",
     "https://www.microsoft.com",
+]
+# 搜索引擎可用性测试地址：仅用于页面展示每个上游代理能否访问百度/Google，不参与负载均衡排序
+PROXY_SERVER_SEARCH_TEST_URLS = [
+    "https://www.baidu.com",
+    "https://www.google.com",
 ]
 
 # ############# 抓取源可用性检测 #################

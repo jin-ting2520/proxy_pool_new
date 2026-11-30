@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://jin-ting2520.github.io/proxy-pool-platform/sitemap.xml
