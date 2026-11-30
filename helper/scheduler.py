@@ -484,6 +484,23 @@ def _last_run_epoch(kind):
     return 0.0
 
 
+def clear_stale_task_locks(store=None):
+    """清理上次进程异常退出遗留的抓取/检测锁（单调度器部署，启动时调用）。"""
+    store = store or get_store()
+    cleared = []
+    if not getattr(store, "available", False):
+        return cleared
+    for key in (FETCH_LOCK, CHECK_LOCK):
+        try:
+            if store.delete(key):
+                cleared.append(key)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("清理遗留任务锁失败 %s: %s", key, exc)
+    if cleared:
+        log.warning("检测到上次进程遗留的任务锁，已清理: %s", ", ".join(cleared))
+    return cleared
+
+
 def _initial_next_run(interval_seconds, last_epoch, default_delay_seconds):
     """根据上次运行时间计算重启后的首次运行时间，保持原有调度节奏。"""
     now = time.time()
@@ -518,6 +535,13 @@ def runScheduler():
         control.expire_stale()
     except Exception as exc:
         log.warning("清理历史命令失败: %s", exc)
+
+    # 上一次进程被部署重建/异常退出时可能残留分布式任务锁（fetch 锁 TTL 4h），
+    # 启动时清理，避免后续定时抓取被“任务进行中”永久跳过。
+    try:
+        clear_stale_task_locks()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("清理遗留任务锁异常: %s", exc)
 
     now = datetime.now()
     fetch_interval = int(conf.fetchInterval) * 60
