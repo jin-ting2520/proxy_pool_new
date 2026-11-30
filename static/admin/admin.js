@@ -3539,7 +3539,7 @@
       fmtNum(searchUrls.length) + ' <span class="faint">个地址</span>' +
       (searchRequired ? ' <span class="badge badge-warn">负载均衡准入：需全部通过</span>' : ''),
       (searchUrls.length ? searchUrls.map(esc).join(' / ') : '--') +
-      (searchRequired ? ' · 未通过全部测试的代理不会进入负载均衡' : ' · 未启用搜索引擎准入测试'));
+      (searchRequired ? ' · 未通过全部测试的代理不会进入负载均衡（仅作用于代理服务器候选，不影响默认代理池）' : ' · 未启用搜索引擎准入测试'));
     html += psStatusItem('最近测速',
       esc(fmtTime(status.checked_at)),
       stats.started_at ? '网关启动于 ' + esc(fmtTime(stats.started_at)) : '');
