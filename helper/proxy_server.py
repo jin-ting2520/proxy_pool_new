@@ -38,7 +38,7 @@ STATUS_KEY = "proxy_pool:proxy_server:status"
 REFRESH_KEY = "proxy_pool:proxy_server:refresh"
 STATUS_TTL = 120
 MAX_HEADER_BYTES = 64 * 1024
-CONNECT_TIMEOUT = 8
+CONNECT_TIMEOUT = 5
 RELAY_TIMEOUT = 120
 HTTP_PORTS = (8890, 8899)
 SOCKS5_PORTS = (10890, 10899)
@@ -172,6 +172,7 @@ class ProxyServerManager(object):
         self._last_refresh = 0
         self._last_status_write = 0
         self._refresh_running = False
+        self._load_offset = {"http": 0, "socks5": 0}
 
     # ------------------------------------------------------------------ #
     # 配置
@@ -329,17 +330,21 @@ class ProxyServerManager(object):
         except Exception as exc:
             logger.warning("读取代理池候选失败: %s", exc)
             return []
-        result = []
+        matched = []
         for proxy in proxies:
             if not self._match_type(getattr(proxy, "proxy_type", None), protocol):
                 continue
             addr = getattr(proxy, "proxy", "")
-            if not addr:
-                continue
-            result.append(addr)
-            if len(result) >= self._max_candidates * 2:
-                break
-        return result
+            if addr:
+                matched.append(addr)
+        if not matched:
+            return []
+        # 每轮从不同位置取样，避免长期只测到代理池开头的一小批代理
+        offset = int(self._load_offset.get(protocol, 0)) % len(matched)
+        window = min(len(matched), max(self._max_candidates * 2, 80))
+        rotated = matched[offset:] + matched[:offset]
+        self._load_offset[protocol] = offset + window
+        return rotated[:window]
 
     def _refresh_scores(self):
         for protocol in ("http", "socks5"):

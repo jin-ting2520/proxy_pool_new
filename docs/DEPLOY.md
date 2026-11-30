@@ -182,3 +182,26 @@ cd /proxy-pool-new && python proxyPool.py source-check # 立即检测（也可�
 5. `/root/redeploy_proxy_pool.sh` 已更新为新容器名并加入「容器 health + /health 的 status/redis 双条件」健康等待，后续部署沿用。
 
 > 服务器目录 `/opt/proxy_pool_new`、Compose 项目名、Compose service key（`proxy_pool` / `redis`）保持不变，避免不必要的数据/网络迁移；对外标识已是统一后的名称。
+
+
+---
+
+## 代理服务器（网关）使用（v3.5）
+
+管理后台「代理服务器」页面开启后，调度器会在容器内监听：
+
+- HTTP 代理：`8899`（可改 8890-8899）
+- SOCKS5 代理：`10899`（可改 10890-10899）
+
+```bash
+# HTTP 代理（HTTPS 目标走 CONNECT）
+curl -x http://<服务器IP>:8899 https://www.baidu.com
+# SOCKS5（远程 DNS）
+curl --socks5-hostname <服务器IP>:10899 https://www.baidu.com
+```
+
+上游代理来源：有效代理池中 HTTP / SOCKS5 类型；每 60 秒测速（延迟 + 百度/Google 等搜索引擎可用性），
+`PROXY_SERVER_PREFER_SEARCH=true` 时优先选择通过搜索引擎访问的代理，再按延迟排序，失败自动切换候选。
+
+> 安全提示：网关端口是**开放代理**，默认无鉴权。公网部署请通过云安全组/防火墙限制来源 IP，
+> 或仅在受信网络内开启；不要长期对全网开放（避免被滥用）。
