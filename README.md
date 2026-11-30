@@ -23,6 +23,7 @@
 | 🗺 地区与匿名修复 | 地区查询多源降级（百度直连 → pconline 限流 → ip-api 代理批量）+ /24 缓存 + 定时回填；匿名级别支持 HTTP/SOCKS、按天复检、失败不覆盖、历史数据回填 |
 | 🚀 性能优化 | 抓取源多 URL 并发/连接复用、单源限量去重；检测链路只复检已有类型、aiohttp 会话/并发优化、地区只读缓存；Redis 读放大消除（池版本号 + 进程内缓存）、queue.join 死锁修复 |
 | 🔐 安全加固 | 管理后台登录/CSRF/IP 白名单/限流、XFF 伪造防护、自定义源 SSRF 防护、可关闭公开写接口与单独接口开关、默认密码告警 |
+| 🌐 代理服务器（网关） | 从有效代理池筛选 HTTP/SOCKS5 上游，百度/Google 等搜索引擎可用性优先 + 延迟测速 + 负载均衡；管理后台可启停、自定义端口（8890-8899 / 10890-10899）、查看候选延迟与流量 |
 | 🧰 运维 CLI | `python proxyPool.py fetch / check / source-check / region-backfill / anonymity-backfill / config / sources` |
 
 ## 界面预览
@@ -36,6 +37,7 @@
 ### 平台与后台
 - 可视化管理后台（概览 / 抓取源 / 实时配置 / 代理浏览 / 运行日志）+ 登录鉴权、CSRF、登录限流、IP 白名单；默认密码改为**首次启动自动随机生成**（`data/initial_admin_password.txt`）。
 - 概览拆分为「调度器状态」与「最近运行 / 任务」；任务按时间倒序持久化，长时间抓取显示「后台运行」而非误报过期，调度器重启自动把中断任务标记失败。
+- 代理网关：新增「代理服务器」页面，支持 HTTP / SOCKS5 本地代理、上游有效代理池筛选、搜索引擎可用性优先、延迟测速与负载均衡、自定义端口与实时状态。
 - 部署命名统一：本地 Compose 镜像/容器改为 `proxy-pool-platform:latest` / `proxy-pool-platform`，Redis 容器为 `proxy-pool-platform-redis`；Docker Hub 镜像为 `docker.io/ywtm/proxy-pool-platform:latest`。
 - 代理生命周期大图：顶部各启用源全部抓取量 → 中央「所有抓取代理」池 → 周围各源有效代理池 → 灰色无效/失效池 → 清除出口，粒子动效 + tooltip。
 - 实时配置中心（运行期 > 环境变量 > setting.py）与配置元数据驱动的后台表单；上游代理健康检查与自动降级（上游不可用时源检测标记降级、抓取跳过代理源、页面告警）。

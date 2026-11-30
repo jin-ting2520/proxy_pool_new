@@ -27,6 +27,9 @@ services:
         condition: service_healthy
     ports:
       - "${API_PORT:-5010}:5010"
+      # 代理网关（管理后台可自定义端口，限定在以下已发布范围内）
+      - "8890-8899:8890-8899"
+      - "10890-10899:10890-10899"
     environment:
       DB_CONN: "redis://:${REDIS_PASSWORD}@redis:6379/0"
       TZ: "Asia/Shanghai"

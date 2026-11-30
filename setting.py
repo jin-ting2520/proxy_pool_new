@@ -34,7 +34,7 @@ BANNER = r"""
 ****************************************************************
 """
 
-VERSION = "3.4.2"
+VERSION = "3.5.0"
 
 # ############### server config ###############
 HOST = "0.0.0.0"
@@ -145,6 +145,25 @@ MAX_FAIL_COUNT = 3
 
 # proxyCheck 时代理数量少于 POOL_SIZE_MIN 先触发一次抓取（v3.4.0 默认 2000，加快池子恢复）
 POOL_SIZE_MIN = 2000
+
+# ############# 代理网关（HTTP / SOCKS5 代理服务器） #################
+# 从代理池筛选有效代理作为上游，对百度/Google 等目标测速后做负载均衡，对外提供本地代理端口。
+PROXY_SERVER_ENABLED = False
+# 端口需落在 Compose 已发布的端口范围内（HTTP 8890-8899 / SOCKS5 10890-10899）
+PROXY_SERVER_HTTP_PORT = 8899
+PROXY_SERVER_SOCKS5_PORT = 10899
+# 负载均衡策略：least_latency / round_robin / random
+PROXY_SERVER_STRATEGY = "least_latency"
+# 是否优先选择「百度/Google 等搜索引擎可访问」的上游代理
+PROXY_SERVER_PREFER_SEARCH = True
+# 上游测速/搜索引擎可用性检测间隔（秒）与每协议候选上限
+PROXY_SERVER_REFRESH_SECONDS = 60
+PROXY_SERVER_MAX_CANDIDATES = 100
+# 测速/搜索引擎检测目标（百度、Google 可访问性会作为优先级；任一通过即可用）
+PROXY_SERVER_TEST_URLS = [
+    "https://www.baidu.com",
+    "https://www.google.com",
+]
 
 # ############# 抓取源可用性检测 #################
 # 是否开启定时抓取源可用性检测

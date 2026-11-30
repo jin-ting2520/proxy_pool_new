@@ -832,6 +832,85 @@ def api_source_history():
 # ---------------------------------------------------------------------- #
 # 配置
 # ---------------------------------------------------------------------- #
+@admin_bp.route("/api/proxy-server")
+def api_proxy_server():
+    """代理网关状态与配置（运行在调度器进程，状态经 Redis 共享）。"""
+    status = {}
+    try:
+        from helper.proxy_server import STATUS_KEY
+        store = get_store()
+        if store.available:
+            raw = store.get(STATUS_KEY)
+            if raw:
+                status = json.loads(raw)
+    except Exception as exc:
+        logger.warning("读取代理网关状态失败: %s", exc)
+    conf = ConfigHandler()
+    config = {}
+    for key in ("PROXY_SERVER_ENABLED", "PROXY_SERVER_HTTP_PORT", "PROXY_SERVER_SOCKS5_PORT",
+                 "PROXY_SERVER_STRATEGY", "PROXY_SERVER_PREFER_SEARCH",
+                 "PROXY_SERVER_REFRESH_SECONDS", "PROXY_SERVER_MAX_CANDIDATES",
+                 "PROXY_SERVER_TEST_URLS"):
+        try:
+            config[key] = conf.get(key)
+        except Exception:
+            config[key] = None
+    data = {
+        "status": status,
+        "config": config,
+        "port_ranges": {"http": [8890, 8899], "socks5": [10890, 10899]},
+        "strategies": ["least_latency", "round_robin", "random"],
+        "updated_at": _now(),
+    }
+    return ok(data)
+
+
+@admin_bp.route("/api/proxy-server", methods=["PUT"])
+def api_proxy_server_save():
+    body = _json_body()
+    mapping = {
+        "enabled": "PROXY_SERVER_ENABLED",
+        "http_port": "PROXY_SERVER_HTTP_PORT",
+        "socks5_port": "PROXY_SERVER_SOCKS5_PORT",
+        "strategy": "PROXY_SERVER_STRATEGY",
+        "prefer_search": "PROXY_SERVER_PREFER_SEARCH",
+        "refresh_seconds": "PROXY_SERVER_REFRESH_SECONDS",
+        "max_candidates": "PROXY_SERVER_MAX_CANDIDATES",
+        "test_urls": "PROXY_SERVER_TEST_URLS",
+    }
+    values = {}
+    for field, key in mapping.items():
+        if field in body:
+            values[key] = body[field]
+    if not values:
+        return fail("没有可保存的字段", code="invalid_config", status=400)
+    try:
+        updated, restart = ConfigHandler().set_many(values, updated_by=session.get("user") or "admin")
+    except ConfigValidationError as exc:
+        return fail(str(exc), code="invalid_config", status=400, details=exc.errors)
+    except ConfigError as exc:
+        return fail(str(exc), code="invalid_config", status=400,
+                    details={exc.key: str(exc)} if exc.key else None)
+    try:
+        from helper.proxy_server import manager as proxy_server_manager
+        proxy_server_manager.request_refresh()
+    except Exception:
+        pass
+    return ok({"updated": updated, "restart_required": restart, "effective_at": _now()},
+              message="代理服务器配置已保存，调度器将在 1~2 秒内生效")
+
+
+@admin_bp.route("/api/proxy-server/refresh", methods=["POST"])
+def api_proxy_server_refresh():
+    try:
+        from helper.proxy_server import manager as proxy_server_manager
+        proxy_server_manager.request_refresh()
+    except Exception as exc:
+        logger.warning("触发代理网关刷新失败: %s", exc)
+        return fail("触发刷新失败: %s" % exc, code="error", status=500)
+    return ok(message="已触发上游代理测速刷新，约 10~30 秒后更新")
+
+
 @admin_bp.route("/api/config")
 def api_config():
     return ok(ConfigHandler().describe())

@@ -580,6 +580,13 @@ def runScheduler():
 
     log.info("调度器启动完成: fetch=%s min, check=%s min, source_check=%s min, snapshot=%s min",
              conf.fetchInterval, conf.checkInterval, conf.sourceCheckInterval, conf.snapshotInterval)
+    # 启动代理网关（HTTP/SOCKS5 本地代理服务器；由配置中心热更新）
+    try:
+        from helper.proxy_server import manager as proxy_server_manager
+        proxy_server_manager.start()
+    except Exception as exc:  # noqa: BLE001 - 网关异常不能影响抓取/检测主流程
+        log.warning("启动代理网关失败: %s", exc)
+
     scheduler.start()
 
 

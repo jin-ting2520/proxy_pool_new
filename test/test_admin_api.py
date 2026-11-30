@@ -29,7 +29,7 @@ import api.adminApi as admin_api  # noqa: E402
 from api.proxyApi import app  # noqa: E402
 from fetcher.sourceMeta import BUILTIN_SOURCES  # noqa: E402
 from handler.adminAuth import AdminAuth  # noqa: E402
-from handler.configHandler import ConfigHandler  # noqa: E402
+from handler.configHandler import CONFIG_SCHEMA, ConfigHandler  # noqa: E402
 from handler.sourceHandler import SourceHandler  # noqa: E402
 from helper.sourceChecker import CheckRunning  # noqa: E402
 from helper.stats import Stats  # noqa: E402
@@ -405,6 +405,52 @@ class SourceFetchActionTest(AdminApiTestBase):
             data = self.get_json(self.client.post("/admin/api/sources/ip89/fetch",
                                                   headers=self.headers), 503)
         self.assertEqual(data["code"], "scheduler_offline")
+
+
+class ProxyServerApiTest(AdminApiTestBase):
+    def test_get_proxy_server_contract(self):
+        self.login()
+        data = self.api("/admin/api/proxy-server")["data"]
+        self.assertIn("config", data)
+        self.assertIn("port_ranges", data)
+        self.assertIn("strategies", data)
+        self.assertEqual(data["port_ranges"]["http"], [8890, 8899])
+        self.assertEqual(data["port_ranges"]["socks5"], [10890, 10899])
+        for key in ("PROXY_SERVER_ENABLED", "PROXY_SERVER_HTTP_PORT",
+                    "PROXY_SERVER_SOCKS5_PORT", "PROXY_SERVER_STRATEGY",
+                    "PROXY_SERVER_PREFER_SEARCH", "PROXY_SERVER_TEST_URLS"):
+            self.assertIn(key, data["config"])
+
+    def test_update_proxy_server_config(self):
+        self.login()
+        body = {"enabled": False, "http_port": 8899, "socks5_port": 10899,
+                "strategy": "round_robin", "prefer_search": False,
+                "test_urls": ["https://www.baidu.com"]}
+        data = self.api("/admin/api/proxy-server", method="put", json=body)["data"]
+        self.assertIn("updated", data)
+        conf = ConfigHandler()
+        conf._invalidate_cache()
+        self.assertEqual(conf.proxyServerHttpPort, 8899)
+        self.assertEqual(conf.proxyServerStrategy, "round_robin")
+        self.assertFalse(conf.proxyServerPreferSearch)
+
+    def test_update_proxy_server_rejects_invalid_port(self):
+        self.login()
+        data = self.get_json(self.client.put("/admin/api/proxy-server",
+                                             json={"http_port": 1234}, headers=self.headers), 400)
+        self.assertEqual(data["code"], "invalid_config")
+
+    def test_refresh_proxy_server(self):
+        self.login()
+        data = self.api("/admin/api/proxy-server/refresh", method="post")
+        self.assertTrue(data["ok"])
+
+    def test_config_schema_has_proxy_server_group(self):
+        keys = {item["key"] for item in CONFIG_SCHEMA}
+        for key in ("PROXY_SERVER_ENABLED", "PROXY_SERVER_HTTP_PORT",
+                    "PROXY_SERVER_SOCKS5_PORT", "PROXY_SERVER_STRATEGY",
+                    "PROXY_SERVER_PREFER_SEARCH", "PROXY_SERVER_TEST_URLS"):
+            self.assertIn(key, keys)
 
 
 class ChartsTest(AdminApiTestBase):
