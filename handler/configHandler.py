@@ -259,7 +259,7 @@ CONFIG_SCHEMA = [
     {"key": "PROXY_SERVER_TEST_URLS", "label": "上游测速目标", "group": "proxy_server", "type": "json",
      "description": "JSON 数组，对每个候选代理访问测速；任一返回 2xx/3xx 即视为代理可用"},
     {"key": "PROXY_SERVER_SEARCH_TEST_URLS", "label": "搜索引擎可用性测试地址", "group": "proxy_server",
-     "type": "json", "description": "JSON 数组；仅用于在候选表展示百度/Google 可达性，不参与负载均衡排序"},
+     "type": "json", "description": "JSON 数组；候选必须全部通过这些地址的测试才会进入负载均衡"},
     {"key": "ALERT_ENABLED", "label": "启用告警", "group": "alert", "type": "bool",
      "description": "代理池过小或抓取源连续失败时通过 Webhook 推送告警"},
     {"key": "ALERT_WEBHOOK_URL", "label": "告警 Webhook", "group": "alert", "type": "string",

@@ -357,6 +357,15 @@ class ProxyServerManager(object):
         self._load_offset[protocol] = offset + window
         return rotated[:window]
 
+    def _search_qualified(self, score):
+        """负载均衡准入：配置了搜索引擎测试地址时，候选必须全部通过。"""
+        if not self._search_urls:
+            return True
+        search_ok = score.get("search_ok") or {}
+        if not search_ok:
+            return False
+        return all(search_ok.get(url) is True for url in self._search_urls)
+
     def _refresh_scores(self):
         for protocol in ("http", "socks5"):
             candidates = self._load_candidates(protocol)
@@ -394,6 +403,8 @@ class ProxyServerManager(object):
                     if now - float(score.get("checked_epoch") or 0) > 600:
                         continue
                     if float(score.get("cooldown") or 0) > now:
+                        continue
+                    if not self._search_qualified(score):
                         continue
                     entries.append(dict(score))
             def sort_key(item):
@@ -799,6 +810,7 @@ class ProxyServerManager(object):
                 "strategy": self._strategy,
                 "test_urls": list(self._test_urls),
                 "search_urls": list(self._search_urls),
+                "search_required": bool(self._search_urls),
                 "refresh_seconds": self._refresh_seconds,
                 "candidates_count": {key: len(value) for key, value in self._candidates.items()},
                 "stats": dict(self._stats),

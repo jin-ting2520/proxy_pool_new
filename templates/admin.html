@@ -436,16 +436,16 @@
                     <div class="field-error"></div>
                   </div>
                   <div class="field span-2">
-                    <div class="field-label">搜索引擎可用性测试地址（JSON 数组，仅展示）</div>
+                    <div class="field-label">搜索引擎可用性准入测试地址（JSON 数组）</div>
                     <textarea id="ps-search-test-urls" rows="2" spellcheck="false" placeholder='["https://www.baidu.com", "https://www.google.com"]'></textarea>
-                    <div class="field-hint">仅测试并展示候选代理对搜索引擎的可用性，不影响负载均衡与排序（仍按延迟）；1~6 个 http(s) 地址</div>
+                    <div class="field-hint">候选必须通过全部测试地址才会进入负载均衡；1~6 个 http(s) 地址</div>
                     <div class="field-error"></div>
                   </div>
                 </div>
               </div>
             </div>
             <div class="card ps-candidates-card">
-              <div class="card-head"><h3>候选代理</h3><span class="card-sub" id="proxy-server-candidates-meta">--</span></div>
+              <div class="card-head"><h3>负载均衡候选（均通过搜索引擎可用性测试）</h3><span class="card-sub" id="proxy-server-candidates-meta">--</span></div>
               <div class="table-wrap">
                 <table class="data-table ps-candidate-table">
                   <thead>

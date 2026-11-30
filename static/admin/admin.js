@@ -3505,7 +3505,7 @@
           '保存配置后可随调度器启动生效') +
         psStatusItem('可用性测试目标',
           fmtNum(psConfigUrlArray(config.PROXY_SERVER_SEARCH_TEST_URLS).length) + ' <span class="faint">个地址</span>',
-          '仅展示，不影响负载均衡');
+          '负载均衡准入：需全部通过');
       return;
     }
     var view = psStatusView(status);
@@ -3514,6 +3514,7 @@
     var counts = status.candidates_count || {};
     var testUrls = Array.isArray(status.test_urls) ? status.test_urls : [];
     var searchUrls = psSearchTestUrls({ status: status, config: config });
+    var searchRequired = status.search_required === true;
     var html = '';
     html += psStatusItem('网关状态',
       '<span class="badge ' + view.badgeClass + '">' + esc(view.text) + '</span>',
@@ -3535,8 +3536,10 @@
       fmtNum(testUrls.length) + ' <span class="faint">个地址</span>',
       testUrls.length ? testUrls.map(esc).join(' / ') : '--');
     html += psStatusItem('可用性测试目标',
-      fmtNum(searchUrls.length) + ' <span class="faint">个地址</span>',
-      (searchUrls.length ? searchUrls.map(esc).join(' / ') : '--') + ' · 仅展示，不影响负载均衡');
+      fmtNum(searchUrls.length) + ' <span class="faint">个地址</span>' +
+      (searchRequired ? ' <span class="badge badge-warn">负载均衡准入：需全部通过</span>' : ''),
+      (searchUrls.length ? searchUrls.map(esc).join(' / ') : '--') +
+      (searchRequired ? ' · 未通过全部测试的代理不会进入负载均衡' : ' · 未启用搜索引擎准入测试'));
     html += psStatusItem('最近测速',
       esc(fmtTime(status.checked_at)),
       stats.started_at ? '网关启动于 ' + esc(fmtTime(stats.started_at)) : '');
@@ -3655,7 +3658,7 @@
       strategy = 'least_latency';
     }
     var urls = psCollectUrlField('ps-test-urls', '上游测速目标', errors);
-    var searchTestUrls = psCollectUrlField('ps-search-test-urls', '搜索引擎可用性测试地址', errors);
+    var searchTestUrls = psCollectUrlField('ps-search-test-urls', '搜索引擎可用性准入测试地址', errors);
     var enabledNode = el('ps-enabled');
     return {
       errors: errors,
@@ -3801,12 +3804,14 @@
     });
     if (meta) {
       var counts = status.candidates_count || {};
-      meta.textContent = '共 ' + fmtNum(list.length) + ' 个候选 · HTTP ' + fmtNum(counts.http) +
+      meta.textContent = (searchUrls.length ? '均通过搜索引擎可用性测试 · ' : '') +
+        '共 ' + fmtNum(list.length) + ' 个候选 · HTTP ' + fmtNum(counts.http) +
         ' / SOCKS5 ' + fmtNum(counts.socks5) + ' · 按延迟升序';
     }
     if (!tbody) return;
     if (!list.length) {
-      tbody.innerHTML = emptyRow(6 + searchUrls.length, '暂无可用候选（等待调度器测速或代理池为空）');
+      tbody.innerHTML = emptyRow(6 + searchUrls.length,
+        '暂无通过百度/Google 可用性测试的候选（未通过的代理不会进入负载均衡）');
       return;
     }
     var nowSec = Date.now() / 1000;

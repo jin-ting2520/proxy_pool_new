@@ -155,6 +155,16 @@ class SelectionTest(unittest.TestCase):
         self.manager._candidates = {"http": []}
         self.assertIsNone(self.manager._pick("http"))
 
+    def test_search_qualified_requires_all_urls(self):
+        self.manager._search_urls = ["https://www.baidu.com", "https://www.google.com"]
+        self.assertTrue(self.manager._search_qualified(
+            {"search_ok": {"https://www.baidu.com": True, "https://www.google.com": True}}))
+        self.assertFalse(self.manager._search_qualified(
+            {"search_ok": {"https://www.baidu.com": True, "https://www.google.com": False}}))
+        self.assertFalse(self.manager._search_qualified({"search_ok": {}}))
+        self.manager._search_urls = []
+        self.assertTrue(self.manager._search_qualified({"search_ok": {}}))
+
     def test_status_shape(self):
         self.manager._read_config()
         status = self.manager.status()
