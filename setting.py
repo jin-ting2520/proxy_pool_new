@@ -34,7 +34,7 @@ BANNER = r"""
 ****************************************************************
 """
 
-VERSION = "3.6.9"
+VERSION = "3.6.10"
 
 # ############### server config ###############
 HOST = "0.0.0.0"
@@ -169,6 +169,8 @@ PROXY_SERVER_SEARCH_TEST_URLS = [
 ]
 # 负载均衡国家筛选（ISO2 数组，空数组 = 全部国家；仅作用于代理服务器候选）
 PROXY_SERVER_COUNTRIES = []
+# SOCKS5 候选额外需要通过的 Telegram 可用性测试（仅作用于 SOCKS5 候选；空字符串禁用）
+PROXY_SERVER_SOCKS5_TELEGRAM_TEST_URL = "https://api.telegram.org"
 
 # ############# 抓取源可用性检测 #################
 # 是否开启定时抓取源可用性检测

@@ -262,6 +262,8 @@ CONFIG_SCHEMA = [
      "type": "json", "description": "JSON 数组；候选必须全部通过这些地址的测试才会进入负载均衡"},
     {"key": "PROXY_SERVER_COUNTRIES", "label": "负载均衡国家", "group": "proxy_server", "type": "json",
      "description": "ISO2 国家码数组（如 [\"US\",\"JP\"]）；空数组表示全部国家，仅作用于代理服务器候选"},
+    {"key": "PROXY_SERVER_SOCKS5_TELEGRAM_TEST_URL", "label": "SOCKS5 Telegram 可用性测试", "group": "proxy_server",
+     "type": "string", "description": "SOCKS5 候选需额外通过的 Telegram 测试地址（默认 https://api.telegram.org）；留空禁用"},
     {"key": "ALERT_ENABLED", "label": "启用告警", "group": "alert", "type": "bool",
      "description": "代理池过小或抓取源连续失败时通过 Webhook 推送告警"},
     {"key": "ALERT_WEBHOOK_URL", "label": "告警 Webhook", "group": "alert", "type": "string",
@@ -315,6 +317,7 @@ _ATTRIBUTE_ALIASES = {
     "proxyServerTestUrls": "PROXY_SERVER_TEST_URLS",
     "proxyServerSearchTestUrls": "PROXY_SERVER_SEARCH_TEST_URLS",
     "proxyServerCountries": "PROXY_SERVER_COUNTRIES",
+    "proxyServerSocks5TelegramTestUrl": "PROXY_SERVER_SOCKS5_TELEGRAM_TEST_URL",
     "httpsCheckUrls": "HTTPS_CHECK_URLS",
     "useProxy": "USE_PROXY",
     "proxies": "PROXIES",
@@ -517,6 +520,9 @@ class ConfigHandler(withMetaclass(Singleton)):
                         raise ConfigError("地区查询服务 type 必须是 %s 之一" % "/".join(sorted(allowed)), key)
                     if not isinstance(item.get("name") or "", str):
                         raise ConfigError("地区查询服务必须包含 name", key)
+            if key == "PROXY_SERVER_SOCKS5_TELEGRAM_TEST_URL":
+                if value and (not isinstance(value, str) or not value.startswith(("http://", "https://"))):
+                    raise ConfigError("SOCKS5 Telegram 测试地址必须是 http(s) 地址或留空", key)
             if key == "PROXY_SERVER_COUNTRIES":
                 if not isinstance(value, list):
                     raise ConfigError("负载均衡国家必须是 JSON 数组", key)

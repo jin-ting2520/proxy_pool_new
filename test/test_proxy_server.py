@@ -208,12 +208,25 @@ class SelectionTest(unittest.TestCase):
         self.manager._reapply_country_filter()
         self.assertEqual(len(self.manager._candidates["http"]), 2)
 
+    def test_telegram_qualified_for_socks5(self):
+        self.manager._telegram_test_url = "https://api.telegram.org"
+        self.assertTrue(self.manager._telegram_qualified(
+            {"protocol": "socks5", "telegram_ok": True}))
+        self.assertFalse(self.manager._telegram_qualified(
+            {"protocol": "socks5", "telegram_ok": False}))
+        self.assertFalse(self.manager._telegram_qualified(
+            {"protocol": "socks5"}))
+        self.assertTrue(self.manager._telegram_qualified(
+            {"protocol": "http", "telegram_ok": None}))
+        self.manager._telegram_test_url = ""
+        self.assertTrue(self.manager._telegram_qualified({"protocol": "socks5"}))
+
     def test_status_shape(self):
         self.manager._read_config()
         status = self.manager.status()
         for field in ("enabled", "running", "listeners", "ports", "strategy",
                       "test_urls", "search_urls", "candidates_count", "stats", "candidates",
-                      "countries", "selected_countries"):
+                      "countries", "selected_countries", "telegram_required"):
             self.assertIn(field, status)
         self.assertIn("http", status["listeners"])
         self.assertIn("socks5", status["listeners"])

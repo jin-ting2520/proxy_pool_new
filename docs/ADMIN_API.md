@@ -1,4 +1,4 @@
-# ProxyPool 管理后台 API 契约（v3.6.9；兼容 v3.0/v3.1）
+# ProxyPool 管理后台 API 契约（v3.6.10；兼容 v3.0/v3.1）
 
 > 本文件是前后端并行开发的**唯一接口契约**。前端（`templates/admin.html` + `static/admin/*`）必须严格按照本契约调用接口；后端实现与本契约保持一致。
 >
@@ -582,6 +582,7 @@ POST /admin/api/sources/<name>/reset
     "test_urls": ["http://www.msftconnecttest.com/connecttest.txt", "https://www.microsoft.com"],
     "search_urls": ["https://www.baidu.com", "https://www.google.com"],
     "search_required": true,
+    "telegram_required": true,
     "countries": [{"code": "US", "name": "美国", "count": 5}, {"code": "JP", "name": "日本", "count": 2}],
     "selected_countries": ["US"],
     "refresh_seconds": 60,
@@ -605,7 +606,7 @@ POST /admin/api/sources/<name>/reset
 
 `PUT /admin/api/proxy-server`（登录态 + CSRF）
 
-请求字段（均可选，至少一个）：`enabled(bool)`, `http_port(8890-8899)`, `socks5_port(10890-10899)`, `strategy(least_latency/round_robin/random)`, `refresh_seconds(10-600)`, `max_candidates(5-500)`, `test_urls(string[])`（普通上游测速目标）、`search_test_urls(string[])`（百度/Google 可用性准入测试地址，候选须全部通过）、`countries(string[])`（ISO2 国家码多选，空数组=全部国家，仅过滤代理服务器候选）。
+请求字段（均可选，至少一个）：`enabled(bool)`, `http_port(8890-8899)`, `socks5_port(10890-10899)`, `strategy(least_latency/round_robin/random)`, `refresh_seconds(10-600)`, `max_candidates(5-500)`, `test_urls(string[])`（普通上游测速目标）、`search_test_urls(string[])`（百度/Google 可用性准入测试地址，候选须全部通过）、`countries(string[])`（ISO2 国家码多选，空数组=全部国家，仅过滤代理服务器候选）、`socks5_telegram_test_url(string)`（SOCKS5 候选需通过的 Telegram 测试地址，留空禁用）。
 配置写入实时配置中心，调度器 1~2 秒内热更新监听端口/策略。
 
 ### 16.3 立即测速刷新
@@ -614,4 +615,4 @@ POST /admin/api/sources/<name>/reset
 
 ### 16.4 相关配置项
 
-`PROXY_SERVER_ENABLED` / `PROXY_SERVER_HTTP_PORT` / `PROXY_SERVER_SOCKS5_PORT` / `PROXY_SERVER_STRATEGY` / `PROXY_SERVER_REFRESH_SECONDS` / `PROXY_SERVER_MAX_CANDIDATES` / `PROXY_SERVER_TEST_URLS` / `PROXY_SERVER_SEARCH_TEST_URLS` / `PROXY_SERVER_COUNTRIES`。
+`PROXY_SERVER_ENABLED` / `PROXY_SERVER_HTTP_PORT` / `PROXY_SERVER_SOCKS5_PORT` / `PROXY_SERVER_STRATEGY` / `PROXY_SERVER_REFRESH_SECONDS` / `PROXY_SERVER_MAX_CANDIDATES` / `PROXY_SERVER_TEST_URLS` / `PROXY_SERVER_SEARCH_TEST_URLS` / `PROXY_SERVER_COUNTRIES` / `PROXY_SERVER_SOCKS5_TELEGRAM_TEST_URL`。

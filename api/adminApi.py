@@ -852,7 +852,7 @@ def api_proxy_server():
                  "PROXY_SERVER_STRATEGY",
                  "PROXY_SERVER_REFRESH_SECONDS", "PROXY_SERVER_MAX_CANDIDATES",
                  "PROXY_SERVER_TEST_URLS", "PROXY_SERVER_SEARCH_TEST_URLS",
-                 "PROXY_SERVER_COUNTRIES"):
+                 "PROXY_SERVER_COUNTRIES", "PROXY_SERVER_SOCKS5_TELEGRAM_TEST_URL"):
         try:
             config[key] = conf.get(key)
         except Exception:
@@ -880,6 +880,7 @@ def api_proxy_server_save():
         "test_urls": "PROXY_SERVER_TEST_URLS",
         "search_test_urls": "PROXY_SERVER_SEARCH_TEST_URLS",
         "countries": "PROXY_SERVER_COUNTRIES",
+        "socks5_telegram_test_url": "PROXY_SERVER_SOCKS5_TELEGRAM_TEST_URL",
     }
     values = {}
     for field, key in mapping.items():

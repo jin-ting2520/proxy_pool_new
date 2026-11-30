@@ -176,6 +176,7 @@ class ProxyServerManager(object):
         self._load_offset = {"http": 0, "socks5": 0}
         self._region_map = {}
         self._country_map = {}
+        self._telegram_test_url = ""
         self._selected_countries = []
         self._available_countries = []
         self._qualified_candidates = {"http": [], "socks5": []}
@@ -215,6 +216,8 @@ class ProxyServerManager(object):
                                if isinstance(item, str) and item.strip()][:6]
         else:
             self._test_urls = ["http://www.msftconnecttest.com/connecttest.txt"]
+
+        self._telegram_test_url = str(conf.proxyServerSocks5TelegramTestUrl or "").strip()
 
         countries = conf.proxyServerCountries
         if isinstance(countries, str):
@@ -435,6 +438,12 @@ class ProxyServerManager(object):
             except Exception:
                 pass
 
+    def _telegram_qualified(self, score):
+        """SOCKS5 候选必须通过 Telegram 可用性测试（配置了测试地址时）。"""
+        if not self._telegram_test_url or score.get("protocol") != "socks5":
+            return True
+        return bool(score.get("telegram_ok"))
+
     def _refresh_scores(self):
         qualified_all = []
         for protocol in ("http", "socks5"):
@@ -461,6 +470,7 @@ class ProxyServerManager(object):
                         "proxy": addr, "protocol": protocol,
                         "latency_ms": latency if latency is not None else old.get("latency_ms"),
                         "ok": ok, "search_ok": item.get("search_ok") or {},
+                        "telegram_ok": item.get("telegram_ok"),
                         "region": self._region_map.get(addr, "") or old.get("region", ""),
                         "country_code": (self._country_map.get(addr) or {}).get("code", "")
                         or old.get("country_code", ""),
@@ -480,6 +490,8 @@ class ProxyServerManager(object):
                     if float(score.get("cooldown") or 0) > now:
                         continue
                     if not self._search_qualified(score):
+                        continue
+                    if not self._telegram_qualified(score):
                         continue
                     entries.append(dict(score))
             def sort_key(item):
@@ -513,6 +525,7 @@ class ProxyServerManager(object):
             ok = False
             latency = None
             search_ok = {}
+            telegram_ok = None
             connector = None
             async with semaphore:
                 try:
@@ -536,6 +549,13 @@ class ProxyServerManager(object):
                                         search_ok[search_url] = 200 <= response.status < 400
                                 except Exception:
                                     search_ok[search_url] = False
+                        # SOCKS5 候选额外验证 Telegram（Telegram 客户端只能通过能访问 Telegram 的代理）
+                        if protocol == "socks5" and self._telegram_test_url and ok:
+                            try:
+                                async with session.get(self._telegram_test_url, allow_redirects=True) as response:
+                                    telegram_ok = 200 <= response.status < 400
+                            except Exception:
+                                telegram_ok = False
                         # 测速目标都不可达时再用通用目标兜底判断代理本身是否可用
                         if not ok:
                             try:
@@ -554,7 +574,8 @@ class ProxyServerManager(object):
                             connector.close()
                     except Exception:
                         pass
-            return addr, {"ok": ok, "latency_ms": latency, "search_ok": search_ok}
+            return addr, {"ok": ok, "latency_ms": latency, "search_ok": search_ok,
+                          "telegram_ok": telegram_ok}
 
         # 单轮最多采样 40 个，保证刷新周期可控（测速在后台线程运行）
         sample = candidates[: min(max(self._max_candidates, 80), 80)]
@@ -891,6 +912,7 @@ class ProxyServerManager(object):
                 "test_urls": list(self._test_urls),
                 "search_urls": list(self._search_urls),
                 "search_required": bool(self._search_urls),
+                "telegram_required": bool(self._telegram_test_url),
                 "countries": countries,
                 "selected_countries": list(self._selected_countries),
                 "refresh_seconds": self._refresh_seconds,

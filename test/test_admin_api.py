@@ -419,7 +419,7 @@ class ProxyServerApiTest(AdminApiTestBase):
         for key in ("PROXY_SERVER_ENABLED", "PROXY_SERVER_HTTP_PORT",
                     "PROXY_SERVER_SOCKS5_PORT", "PROXY_SERVER_STRATEGY",
                     "PROXY_SERVER_TEST_URLS", "PROXY_SERVER_SEARCH_TEST_URLS",
-                    "PROXY_SERVER_COUNTRIES"):
+                    "PROXY_SERVER_COUNTRIES", "PROXY_SERVER_SOCKS5_TELEGRAM_TEST_URL"):
             self.assertIn(key, data["config"])
 
     def test_get_proxy_server_reads_redis_status(self):
@@ -467,7 +467,7 @@ class ProxyServerApiTest(AdminApiTestBase):
         for key in ("PROXY_SERVER_ENABLED", "PROXY_SERVER_HTTP_PORT",
                     "PROXY_SERVER_SOCKS5_PORT", "PROXY_SERVER_STRATEGY",
                     "PROXY_SERVER_TEST_URLS", "PROXY_SERVER_SEARCH_TEST_URLS",
-                    "PROXY_SERVER_COUNTRIES"):
+                    "PROXY_SERVER_COUNTRIES", "PROXY_SERVER_SOCKS5_TELEGRAM_TEST_URL"):
             self.assertIn(key, keys)
 
 
