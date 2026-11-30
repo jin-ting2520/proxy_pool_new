@@ -64,7 +64,7 @@ git push origin main
 ssh root@<服务器IP> "bash /root/redeploy_proxy_pool.sh"   # 服务器上该脚本需先用上述命令创建一次
 ```
 
-> 推送代码到 GitHub 还会触发仓库自带的 GitHub Actions（构建并发布 Docker 镜像、README 的 GitHub Pages），
+> 推送代码到 GitHub 还会触发仓库自带的 GitHub Actions（构建并发布 Docker 镜像、更新文档站点），
 > 与服务器部署相互独立；服务器部署不依赖 Actions。
 
 ## 3. 配置优先级

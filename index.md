@@ -2,19 +2,14 @@
 layout: default
 title: "Proxy Pool / 免费代理 IP 池 - ProxyPool 代理池平台"
 description: "ProxyPool 是一个开源的代理池（Proxy Pool）平台：自动抓取、校验、入池并提供 HTTP API，支持 HTTP / SOCKS5 代理、可视化管理后台、代理服务器、健康检查与 Prometheus 监控。Free proxy pool & proxy list for web scraping."
-keywords: "proxy pool, free proxy pool, proxy list, free proxy list, 免费代理IP, 代理池, 爬虫代理, HTTP proxy, SOCKS5 proxy, proxy checker, web scraping proxy"
 ---
 
 # ProxyPool · Free Proxy Pool / 免费代理 IP 池
 
 **ProxyPool** 是一个可自部署的开源**代理池平台**：持续抓取公开代理、自动校验、按类型/地区/匿名度入池，并通过 HTTP API 对外提供可用代理；提供可视化管理后台、代理生命周期图表、代理服务器（网关）、健康检查与 Prometheus 监控。
 
-> 适合：爬虫代理池、Web Scraping、SEO 数据采集、自动化测试、代理可用性校验等场景。
+> 适合：爬虫代理池、Web Scraping、数据采集、自动化测试、代理可用性校验等场景。
 > 源码与文档：[GitHub - jin-ting2520/proxy-pool-platform](https://github.com/jin-ting2520/proxy-pool-platform)
-
-## 核心关键词 / Keywords
-
-Proxy Pool · Free Proxy Pool · Proxy List · Free Proxy List · 免费代理 IP 池 · 代理池 · 爬虫代理 · HTTP Proxy · SOCKS5 Proxy · Proxy Checker · Proxy Scraper · Web Scraping Proxy · 代理服务器 · 代理网关
 
 ## 主要能力
 
