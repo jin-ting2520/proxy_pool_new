@@ -446,12 +446,33 @@
             </div>
             <div class="card ps-candidates-card">
               <div class="card-head"><h3>负载均衡候选（均通过搜索引擎可用性测试）</h3><span class="card-sub" id="proxy-server-candidates-meta">--</span></div>
+              <div class="ps-candidate-toolbar">
+                <div class="ps-country-filter" id="proxy-server-country-filter">
+                  <button type="button" class="btn btn-ghost btn-sm ps-country-btn" id="btn-ps-country" aria-haspopup="true" aria-expanded="false">全部国家</button>
+                  <div class="ps-country-panel hidden" id="ps-country-panel">
+                    <div class="ps-country-panel-head">
+                      <span class="ps-country-panel-title">负载均衡国家</span>
+                      <span class="ps-country-panel-actions">
+                        <button type="button" class="btn btn-xs btn-ghost" id="btn-ps-country-all">全选</button>
+                        <button type="button" class="btn btn-xs btn-ghost" id="btn-ps-country-clear">清空</button>
+                      </span>
+                    </div>
+                    <div class="ps-country-options" id="ps-country-options"></div>
+                    <div class="ps-country-panel-foot">
+                      <span class="ps-country-hint">不选任何国家 = 全部国家，仅保留所选国家的候选进入负载均衡</span>
+                      <button type="button" class="btn btn-primary btn-xs" id="btn-ps-country-apply">应用国家筛选</button>
+                    </div>
+                  </div>
+                </div>
+                <span class="ps-candidate-filter-meta" id="ps-country-filter-meta"></span>
+              </div>
               <div class="table-wrap">
                 <table class="data-table ps-candidate-table">
                   <thead>
                     <tr id="proxy-server-candidate-head">
                       <th>代理</th>
                       <th>协议</th>
+                      <th>国家</th>
                       <th>地区</th>
                       <th>延迟(ms)</th>
                       <th>连续失败</th>

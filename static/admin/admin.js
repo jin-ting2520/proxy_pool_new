@@ -106,7 +106,15 @@
       loading: false
     },
     logs: { type: 'scheduler', lines: 200, keyword: '', selected: '', files: [] },
-    proxyServer: { data: null, loading: false, formLoaded: false, pollKey: 'proxyServer:status' },
+    proxyServer: {
+      data: null,
+      loading: false,
+      formLoaded: false,
+      pollKey: 'proxyServer:status',
+      countrySelection: [],
+      countryDirty: false,
+      countryPanelOpen: false
+    },
     lastToast: { key: '', at: 0 }
   };
 
@@ -3369,7 +3377,8 @@
   var PS_DEFAULT_CONFIG_KEYS = [
     'PROXY_SERVER_ENABLED', 'PROXY_SERVER_HTTP_PORT', 'PROXY_SERVER_SOCKS5_PORT',
     'PROXY_SERVER_STRATEGY', 'PROXY_SERVER_REFRESH_SECONDS',
-    'PROXY_SERVER_MAX_CANDIDATES', 'PROXY_SERVER_TEST_URLS', 'PROXY_SERVER_SEARCH_TEST_URLS'
+    'PROXY_SERVER_MAX_CANDIDATES', 'PROXY_SERVER_TEST_URLS', 'PROXY_SERVER_SEARCH_TEST_URLS',
+    'PROXY_SERVER_COUNTRIES'
   ];
   var PS_CONFIG_FIELD_MAP = {
     PROXY_SERVER_ENABLED: 'ps-enabled',
@@ -3391,6 +3400,7 @@
 
   function leaveProxyServer() {
     removePollersByPrefix('proxyServer:');
+    togglePsCountryPanel(false);
   }
 
   async function loadProxyServerStatus(options) {
@@ -3400,6 +3410,7 @@
       var data = result.data || {};
       state.proxyServer.data = data;
       renderProxyServerStatus(data);
+      renderPsCountryFilter(data);
       renderProxyServerCandidates(data);
       if (options.fillForm || !state.proxyServer.formLoaded) {
         fillProxyServerForm(data);
@@ -3433,6 +3444,161 @@
     if (Array.isArray(status.search_urls) && status.search_urls.length) return status.search_urls.map(String);
     var config = (data && data.config) || {};
     return psConfigUrlArray(config.PROXY_SERVER_SEARCH_TEST_URLS);
+  }
+
+  function psCodeArray(value) {
+    if (typeof value === 'string') {
+      try { value = JSON.parse(value); } catch (err) { value = []; }
+    }
+    return Array.isArray(value) ? value.map(String).filter(Boolean) : [];
+  }
+
+  function psCountryOptions(data) {
+    var status = (data && data.status) || {};
+    var list = Array.isArray(status.countries) ? status.countries : [];
+    var seen = {};
+    var options = [];
+    list.forEach(function (item) {
+      if (!item) return;
+      var code = String(item.code || '').trim().toUpperCase();
+      if (!code || seen[code]) return;
+      seen[code] = true;
+      options.push({ code: code, name: String(item.name || code), count: toNum(item.count) || 0 });
+    });
+    return options;
+  }
+
+  function psEffectiveCountries(data) {
+    var status = (data && data.status) || {};
+    var source = Array.isArray(status.selected_countries) ? status.selected_countries :
+      ((data && data.config) || {}).PROXY_SERVER_COUNTRIES;
+    return psCodeArray(source).map(function (code) { return String(code || '').trim().toUpperCase(); }).filter(Boolean);
+  }
+
+  function psCountryLabel(code, options) {
+    code = String(code || '').toUpperCase();
+    for (var i = 0; i < options.length; i += 1) {
+      if (options[i].code === code) return options[i].name;
+    }
+    return code || '未知';
+  }
+
+  function psUpdateCountrySummary(options) {
+    var button = el('btn-ps-country');
+    if (!button) return;
+    var selection = state.proxyServer.countrySelection;
+    if (!selection.length) {
+      button.textContent = '全部国家';
+      return;
+    }
+    var names = selection.map(function (code) { return psCountryLabel(code, options); });
+    var text = names.length > 3 ? names.slice(0, 3).join('、') + ' 等' : names.join('、');
+    button.textContent = '国家：' + text + '（' + selection.length + '）';
+  }
+
+  function renderPsCountryFilter(data) {
+    var options = psCountryOptions(data);
+    if (!state.proxyServer.countryDirty) {
+      state.proxyServer.countrySelection = psEffectiveCountries(data);
+    } else {
+      state.proxyServer.countrySelection = state.proxyServer.countrySelection.map(function (code) {
+        return String(code || '').trim().toUpperCase();
+      }).filter(Boolean);
+    }
+    var selection = state.proxyServer.countrySelection;
+    var optionsBox = el('ps-country-options');
+    if (optionsBox) {
+      if (!options.length) {
+        optionsBox.innerHTML = '<div class="ps-country-empty">暂无可用国家（等待调度器测速）</div>';
+      } else {
+        optionsBox.innerHTML = options.map(function (item) {
+          var checked = selection.indexOf(item.code) >= 0;
+          return '<label class="ps-country-option"><input type="checkbox" data-country-code="' + esc(item.code) + '"' +
+            (checked ? ' checked' : '') + '>' +
+            '<span>' + esc(item.name) + '</span>' +
+            '<span class="tag tag-accent">' + esc(item.code) + '</span>' +
+            '<span class="ps-country-count">' + fmtNum(item.count) + ' 个</span></label>';
+        }).join('');
+      }
+    }
+    psUpdateCountrySummary(options);
+    var panel = el('ps-country-panel');
+    if (panel) panel.classList.toggle('hidden', !state.proxyServer.countryPanelOpen);
+    var button = el('btn-ps-country');
+    if (button) button.setAttribute('aria-expanded', state.proxyServer.countryPanelOpen ? 'true' : 'false');
+  }
+
+  function togglePsCountryPanel(force) {
+    state.proxyServer.countryPanelOpen = typeof force === 'boolean' ? force : !state.proxyServer.countryPanelOpen;
+    var panel = el('ps-country-panel');
+    if (panel) panel.classList.toggle('hidden', !state.proxyServer.countryPanelOpen);
+    var button = el('btn-ps-country');
+    if (button) button.setAttribute('aria-expanded', state.proxyServer.countryPanelOpen ? 'true' : 'false');
+  }
+
+  function collectPsCountrySelection() {
+    var box = el('ps-country-options');
+    if (!box) return [];
+    return $all('input[data-country-code]', box).filter(function (input) {
+      return input.checked;
+    }).map(function (input) {
+      return String(input.getAttribute('data-country-code') || '').toUpperCase();
+    }).filter(Boolean);
+  }
+
+  function onPsCountryOptionChange() {
+    state.proxyServer.countrySelection = collectPsCountrySelection();
+    state.proxyServer.countryDirty = true;
+    psUpdateCountrySummary(psCountryOptions(state.proxyServer.data || {}));
+  }
+
+  function psSelectAllCountries() {
+    var options = psCountryOptions(state.proxyServer.data || {});
+    state.proxyServer.countrySelection = options.map(function (item) { return item.code; });
+    state.proxyServer.countryDirty = true;
+    renderPsCountryFilter(state.proxyServer.data || {});
+  }
+
+  function psClearCountries() {
+    state.proxyServer.countrySelection = [];
+    state.proxyServer.countryDirty = true;
+    renderPsCountryFilter(state.proxyServer.data || {});
+  }
+
+  async function applyPsCountryFilter(button) {
+    state.proxyServer.countrySelection = collectPsCountrySelection();
+    setBtnLoading(button, true);
+    try {
+      var result = await api('/proxy-server', {
+        method: 'PUT',
+        body: { countries: state.proxyServer.countrySelection.slice() },
+        silent: true
+      });
+      toast(result.message || '国家筛选已保存，调度器将在 1~2 秒内生效', 'success');
+      state.proxyServer.countryDirty = false;
+      if (state.proxyServer.data && state.proxyServer.data.status) {
+        state.proxyServer.data.status.selected_countries = state.proxyServer.countrySelection.slice();
+      }
+      togglePsCountryPanel(false);
+      renderPsCountryFilter(state.proxyServer.data || {});
+      setTimeout(function () {
+        if (state.route === 'proxy-server') loadProxyServerStatus({ quiet: true });
+      }, 1300);
+    } catch (err) {
+      if (err && err.status !== 401) toast((err && err.message) || '国家筛选保存失败', 'error');
+    } finally {
+      setBtnLoading(button, false);
+    }
+  }
+
+  function psCountryCell(item) {
+    item = item || {};
+    var name = item.country_name ? String(item.country_name).trim() : '';
+    var code = item.country_code ? String(item.country_code).trim() : '';
+    if (!name && !code) return '<td>--</td>';
+    var html = name ? esc(name) : '';
+    if (code) html += (html ? ' ' : '') + '<span class="tag tag-accent">' + esc(code) + '</span>';
+    return '<td>' + html + '</td>';
   }
 
   function psStrategyLabel(strategy) {
@@ -3751,6 +3917,7 @@
     try {
       var result = await api('/config/reset', { method: 'POST', body: { keys: keys }, silent: true });
       toast(result.message || '已恢复默认值', 'success');
+      state.proxyServer.countryDirty = false;
       await loadProxyServerStatus({ fillForm: true });
     } catch (err) {
       if (err && err.status !== 401) toast((err && err.message) || '恢复默认失败', 'error');
@@ -3785,7 +3952,7 @@
     var tbody = el('proxy-server-candidate-tbody');
     var meta = el('proxy-server-candidates-meta');
     if (head) {
-      head.innerHTML = '<th>代理</th><th>协议</th><th>地区</th><th>延迟(ms)</th>' +
+      head.innerHTML = '<th>代理</th><th>协议</th><th>国家</th><th>地区</th><th>延迟(ms)</th>' +
         searchUrls.map(function (url) {
           return '<th title="' + esc(url) + '">' + esc(searchTargetLabel(url)) + '</th>';
         }).join('') +
@@ -3802,16 +3969,25 @@
       if (!rightValid) return -1;
       return left - right;
     });
+    var selectedCountries = psEffectiveCountries(data);
     if (meta) {
       var counts = status.candidates_count || {};
       meta.textContent = (searchUrls.length ? '均通过搜索引擎可用性测试 · ' : '') +
         '共 ' + fmtNum(list.length) + ' 个候选 · HTTP ' + fmtNum(counts.http) +
         ' / SOCKS5 ' + fmtNum(counts.socks5) + ' · 按延迟升序';
     }
+    var filterMeta = el('ps-country-filter-meta');
+    if (filterMeta) {
+      filterMeta.textContent = selectedCountries.length
+        ? '已选 ' + fmtNum(selectedCountries.length) + ' 个国家（后端仅保留所选国家的候选）'
+        : '未选择国家（全部国家的候选）';
+    }
     if (!tbody) return;
     if (!list.length) {
-      tbody.innerHTML = emptyRow(7 + searchUrls.length,
-        '暂无通过百度/Google 可用性测试的候选（未通过的代理不会进入负载均衡）');
+      tbody.innerHTML = emptyRow(8 + searchUrls.length,
+        selectedCountries.length
+          ? '当前所选国家下没有通过可用性测试的候选'
+          : '暂无通过百度/Google 可用性测试的候选（未通过的代理不会进入负载均衡）');
       return;
     }
     var nowSec = Date.now() / 1000;
@@ -3830,6 +4006,7 @@
       return '<tr>' +
         '<td><span class="mono">' + esc(dash(item.proxy)) + '</span></td>' +
         '<td><span class="tag">' + esc(dash(item.protocol)) + '</span></td>' +
+        psCountryCell(item) +
         '<td>' + esc(dash(item.region)) + '</td>' +
         '<td class="nowrap">' + latency + '</td>' +
         searchCells +
@@ -4091,6 +4268,19 @@
       psForm.addEventListener('input', onProxyServerFormInput);
       psForm.addEventListener('change', onProxyServerFormInput);
     }
+    bindClick('btn-ps-country', function () { togglePsCountryPanel(); });
+    bindClick('btn-ps-country-all', psSelectAllCountries);
+    bindClick('btn-ps-country-clear', psClearCountries);
+    bindClick('btn-ps-country-apply', function () { applyPsCountryFilter(el('btn-ps-country-apply')); });
+    var psCountryOptions = el('ps-country-options');
+    if (psCountryOptions) psCountryOptions.addEventListener('change', onPsCountryOptionChange);
+    document.addEventListener('click', function (event) {
+      var wrap = el('proxy-server-country-filter');
+      var panel = el('ps-country-panel');
+      if (!wrap || !panel || panel.classList.contains('hidden')) return;
+      if (wrap.contains(event.target)) return;
+      togglePsCountryPanel(false);
+    });
 
     var logType = el('log-type');
     if (logType) {

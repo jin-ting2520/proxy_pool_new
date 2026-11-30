@@ -30,6 +30,7 @@ from aiohttp_socks import ProxyConnector, ProxyType
 from db.kvStore import get_store
 from handler.configHandler import ConfigHandler
 from handler.proxyHandler import ProxyHandler
+from helper.country import resolve_country
 
 logger = logging.getLogger(__name__)
 
@@ -174,6 +175,10 @@ class ProxyServerManager(object):
         self._refresh_running = False
         self._load_offset = {"http": 0, "socks5": 0}
         self._region_map = {}
+        self._country_map = {}
+        self._selected_countries = []
+        self._available_countries = []
+        self._qualified_candidates = {"http": [], "socks5": []}
 
     # ------------------------------------------------------------------ #
     # 配置
@@ -210,6 +215,22 @@ class ProxyServerManager(object):
                                if isinstance(item, str) and item.strip()][:6]
         else:
             self._test_urls = ["http://www.msftconnecttest.com/connecttest.txt"]
+
+        countries = conf.proxyServerCountries
+        if isinstance(countries, str):
+            try:
+                countries = json.loads(countries)
+            except Exception:
+                countries = None
+        if isinstance(countries, list):
+            selected = [str(code).strip().upper() for code in countries
+                        if isinstance(code, str) and str(code).strip()]
+        else:
+            selected = []
+        countries_changed = selected != self._selected_countries
+        self._selected_countries = selected
+        if countries_changed:
+            self._reapply_country_filter()
 
         search_urls = conf.proxyServerSearchTestUrls
         if isinstance(search_urls, str):
@@ -352,6 +373,10 @@ class ProxyServerManager(object):
             region = str(getattr(proxy, "region", "") or "").strip()
             if region:
                 self._region_map[addr] = region
+            ip = _parse_proxy_addr(addr)[0] or ""
+            country = resolve_country(region, ip)
+            if country:
+                self._country_map[addr] = country
             matched.append(addr)
         if not matched:
             return []
@@ -371,7 +396,47 @@ class ProxyServerManager(object):
             return False
         return all(search_ok.get(url) is True for url in self._search_urls)
 
+    @staticmethod
+    def _country_summary(entries):
+        counts = {}
+        for item in entries:
+            code = str(item.get("country_code") or "").strip().upper()
+            name = str(item.get("country_name") or "").strip()
+            if not code and not name:
+                continue
+            key = (code, name)
+            counts[key] = counts.get(key, 0) + 1
+        summary = [{"code": code, "name": name, "count": count}
+                   for (code, name), count in counts.items()]
+        summary.sort(key=lambda item: (-item["count"], item["name"] or item["code"]))
+        return summary
+
+    @staticmethod
+    def _filter_by_countries(entries, selected):
+        selected = {str(code).strip().upper() for code in (selected or []) if str(code).strip()}
+        if not selected:
+            return list(entries)
+        return [item for item in entries
+                if str(item.get("country_code") or "").strip().upper() in selected]
+
+    def _reapply_country_filter(self):
+        """国家筛选配置变化后立即重过滤已有合格候选（不必等下一轮测速）。"""
+        with self._lock:
+            for protocol in ("http", "socks5"):
+                qualified = list(self._qualified_candidates.get(protocol) or [])
+                filtered = self._filter_by_countries(qualified, self._selected_countries)
+                self._candidates[protocol] = filtered[:self._max_candidates]
+                if protocol == "http":
+                    self._http_candidate_count = len(self._candidates[protocol])
+                else:
+                    self._socks_candidate_count = len(self._candidates[protocol])
+            try:
+                self._write_status()
+            except Exception:
+                pass
+
     def _refresh_scores(self):
+        qualified_all = []
         for protocol in ("http", "socks5"):
             candidates = self._load_candidates(protocol)
             if not candidates:
@@ -397,6 +462,10 @@ class ProxyServerManager(object):
                         "latency_ms": latency if latency is not None else old.get("latency_ms"),
                         "ok": ok, "search_ok": item.get("search_ok") or {},
                         "region": self._region_map.get(addr, "") or old.get("region", ""),
+                        "country_code": (self._country_map.get(addr) or {}).get("code", "")
+                        or old.get("country_code", ""),
+                        "country_name": (self._country_map.get(addr) or {}).get("name", "")
+                        or old.get("country_name", ""),
                         "failures": failures, "cooldown": cooldown,
                         "checked_at": _now(), "checked_epoch": now,
                     }
@@ -416,11 +485,15 @@ class ProxyServerManager(object):
             def sort_key(item):
                 return (item.get("latency_ms") or 999999, item.get("failures") or 0)
             entries.sort(key=sort_key)
+            qualified_all.extend(entries)
+            self._qualified_candidates[protocol] = list(entries)
+            entries = self._filter_by_countries(entries, self._selected_countries)
             self._candidates[protocol] = entries[:self._max_candidates]
             if protocol == "http":
                 self._http_candidate_count = len(self._candidates[protocol])
             else:
                 self._socks_candidate_count = len(self._candidates[protocol])
+        self._available_countries = self._country_summary(qualified_all)
 
     async def _probe_candidates(self, protocol, candidates):
         connector_type = ProxyType.HTTP if protocol == "http" else ProxyType.SOCKS5
@@ -807,6 +880,7 @@ class ProxyServerManager(object):
             for protocol in ("http", "socks5"):
                 for item in (self._candidates.get(protocol) or [])[:60]:
                     candidates.append(dict(item))
+            countries = [dict(item) for item in self._available_countries]
             return {
                 "enabled": self._enabled,
                 "running": any(item.get("running") for item in self._listeners.values()),
@@ -817,6 +891,8 @@ class ProxyServerManager(object):
                 "test_urls": list(self._test_urls),
                 "search_urls": list(self._search_urls),
                 "search_required": bool(self._search_urls),
+                "countries": countries,
+                "selected_countries": list(self._selected_countries),
                 "refresh_seconds": self._refresh_seconds,
                 "candidates_count": {key: len(value) for key, value in self._candidates.items()},
                 "stats": dict(self._stats),

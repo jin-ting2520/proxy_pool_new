@@ -260,6 +260,8 @@ CONFIG_SCHEMA = [
      "description": "JSON 数组，对每个候选代理访问测速；任一返回 2xx/3xx 即视为代理可用"},
     {"key": "PROXY_SERVER_SEARCH_TEST_URLS", "label": "搜索引擎可用性测试地址", "group": "proxy_server",
      "type": "json", "description": "JSON 数组；候选必须全部通过这些地址的测试才会进入负载均衡"},
+    {"key": "PROXY_SERVER_COUNTRIES", "label": "负载均衡国家", "group": "proxy_server", "type": "json",
+     "description": "ISO2 国家码数组（如 [\"US\",\"JP\"]）；空数组表示全部国家，仅作用于代理服务器候选"},
     {"key": "ALERT_ENABLED", "label": "启用告警", "group": "alert", "type": "bool",
      "description": "代理池过小或抓取源连续失败时通过 Webhook 推送告警"},
     {"key": "ALERT_WEBHOOK_URL", "label": "告警 Webhook", "group": "alert", "type": "string",
@@ -312,6 +314,7 @@ _ATTRIBUTE_ALIASES = {
     "proxyServerMaxCandidates": "PROXY_SERVER_MAX_CANDIDATES",
     "proxyServerTestUrls": "PROXY_SERVER_TEST_URLS",
     "proxyServerSearchTestUrls": "PROXY_SERVER_SEARCH_TEST_URLS",
+    "proxyServerCountries": "PROXY_SERVER_COUNTRIES",
     "httpsCheckUrls": "HTTPS_CHECK_URLS",
     "useProxy": "USE_PROXY",
     "proxies": "PROXIES",
@@ -514,6 +517,15 @@ class ConfigHandler(withMetaclass(Singleton)):
                         raise ConfigError("地区查询服务 type 必须是 %s 之一" % "/".join(sorted(allowed)), key)
                     if not isinstance(item.get("name") or "", str):
                         raise ConfigError("地区查询服务必须包含 name", key)
+            if key == "PROXY_SERVER_COUNTRIES":
+                if not isinstance(value, list):
+                    raise ConfigError("负载均衡国家必须是 JSON 数组", key)
+                if len(value) > 100:
+                    raise ConfigError("负载均衡国家最多 100 个", key)
+                for code in value:
+                    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z]{2}", code.strip()):
+                        raise ConfigError("负载均衡国家必须是 ISO2 国家码", key)
+                value = [code.strip().upper() for code in value]
             if key in ("PROXY_SERVER_TEST_URLS", "PROXY_SERVER_SEARCH_TEST_URLS"):
                 label = "上游测速目标" if key == "PROXY_SERVER_TEST_URLS" else "搜索引擎可用性测试地址"
                 if not isinstance(value, list) or not value:

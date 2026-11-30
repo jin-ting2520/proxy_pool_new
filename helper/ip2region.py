@@ -131,8 +131,8 @@ class XdbSearcher(object):
             logger.info("ip2region xdb 已加载: %s (%.2fMB, version=%s)",
                         self.db_path, len(content) / 1024.0 / 1024.0, version)
 
-    def search(self, ip):
-        """查询 IP 地区，失败返回空字符串。"""
+    def search_raw(self, ip):
+        """查询 IP 原始地区串（国家|区域|省份|城市|ISP|ISO2），失败返回空字符串。"""
         try:
             ip_bytes = ipaddress.ip_address(str(ip).strip()).packed
         except ValueError:
@@ -165,7 +165,11 @@ class XdbSearcher(object):
         if data_len <= 0:
             return ""
         raw = buff[data_ptr:data_ptr + data_len].decode("utf-8", "replace")
-        return format_region(raw)
+        return raw
+
+    def search(self, ip):
+        """查询 IP 地区（可读文本），失败返回空字符串。"""
+        return format_region(self.search_raw(ip))
 
 
 _searcher = None
@@ -179,6 +183,25 @@ def get_searcher(db_path=None):
             if _searcher is None:
                 _searcher = XdbSearcher(db_path)
     return _searcher
+
+
+def lookup_country(ip, db_path=None):
+    """查询 IP 所属国家：返回 {"code": ISO2, "name": 中文国家名}，失败返回空 dict。"""
+    try:
+        raw = get_searcher(db_path).search_raw(ip)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("ip2region 国家查询失败 %s: %s", ip, exc)
+        return {}
+    if not raw:
+        return {}
+    parts = [str(item).strip() for item in str(raw).split("|")]
+    name = parts[0] if parts else ""
+    if not name or name == "0":
+        return {}
+    code = ""
+    if parts and re.fullmatch(r"[A-Za-z]{2}", parts[-1] or ""):
+        code = parts[-1].upper()
+    return {"code": code, "name": name}
 
 
 def lookup_region(ip, db_path=None):

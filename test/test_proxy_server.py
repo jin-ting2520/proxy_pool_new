@@ -184,11 +184,36 @@ class SelectionTest(unittest.TestCase):
         self.manager._search_urls = []
         self.assertTrue(self.manager._search_qualified({"search_ok": {}}))
 
+    def test_country_filter_and_summary(self):
+        entries = [
+            {"proxy": "a", "country_code": "US", "country_name": "美国", "latency_ms": 10},
+            {"proxy": "b", "country_code": "JP", "country_name": "日本", "latency_ms": 20},
+            {"proxy": "c", "country_code": "US", "country_name": "美国", "latency_ms": 30},
+        ]
+        summary = ps.ProxyServerManager._country_summary(entries)
+        self.assertEqual(summary[0], {"code": "US", "name": "美国", "count": 2})
+        filtered = ps.ProxyServerManager._filter_by_countries(entries, ["jp"])
+        self.assertEqual([item["proxy"] for item in filtered], ["b"])
+        self.assertEqual(len(ps.ProxyServerManager._filter_by_countries(entries, [])), 3)
+
+    def test_reapply_country_filter_uses_qualified_candidates(self):
+        self.manager._qualified_candidates = {"http": [
+            {"proxy": "us-1", "country_code": "US", "latency_ms": 10},
+            {"proxy": "jp-1", "country_code": "JP", "latency_ms": 20},
+        ], "socks5": []}
+        self.manager._selected_countries = ["US"]
+        self.manager._reapply_country_filter()
+        self.assertEqual([item["proxy"] for item in self.manager._candidates["http"]], ["us-1"])
+        self.manager._selected_countries = []
+        self.manager._reapply_country_filter()
+        self.assertEqual(len(self.manager._candidates["http"]), 2)
+
     def test_status_shape(self):
         self.manager._read_config()
         status = self.manager.status()
         for field in ("enabled", "running", "listeners", "ports", "strategy",
-                      "test_urls", "search_urls", "candidates_count", "stats", "candidates"):
+                      "test_urls", "search_urls", "candidates_count", "stats", "candidates",
+                      "countries", "selected_countries"):
             self.assertIn(field, status)
         self.assertIn("http", status["listeners"])
         self.assertIn("socks5", status["listeners"])

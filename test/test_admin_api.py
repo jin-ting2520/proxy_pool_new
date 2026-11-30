@@ -418,7 +418,8 @@ class ProxyServerApiTest(AdminApiTestBase):
         self.assertEqual(data["port_ranges"]["socks5"], [10890, 10899])
         for key in ("PROXY_SERVER_ENABLED", "PROXY_SERVER_HTTP_PORT",
                     "PROXY_SERVER_SOCKS5_PORT", "PROXY_SERVER_STRATEGY",
-                    "PROXY_SERVER_TEST_URLS", "PROXY_SERVER_SEARCH_TEST_URLS"):
+                    "PROXY_SERVER_TEST_URLS", "PROXY_SERVER_SEARCH_TEST_URLS",
+                    "PROXY_SERVER_COUNTRIES"):
             self.assertIn(key, data["config"])
 
     def test_get_proxy_server_reads_redis_status(self):
@@ -439,7 +440,8 @@ class ProxyServerApiTest(AdminApiTestBase):
         body = {"enabled": False, "http_port": 8899, "socks5_port": 10899,
                 "strategy": "round_robin",
                 "test_urls": ["https://www.baidu.com"],
-                "search_test_urls": ["https://www.baidu.com", "https://www.google.com"]}
+                "search_test_urls": ["https://www.baidu.com", "https://www.google.com"],
+                "countries": ["US", "JP"]}
         data = self.api("/admin/api/proxy-server", method="put", json=body)["data"]
         self.assertIn("updated", data)
         conf = ConfigHandler()
@@ -447,6 +449,7 @@ class ProxyServerApiTest(AdminApiTestBase):
         self.assertEqual(conf.proxyServerHttpPort, 8899)
         self.assertEqual(conf.proxyServerStrategy, "round_robin")
         self.assertEqual(conf.proxyServerSearchTestUrls, ["https://www.baidu.com", "https://www.google.com"])
+        self.assertEqual(conf.proxyServerCountries, ["US", "JP"])
 
     def test_update_proxy_server_rejects_invalid_port(self):
         self.login()
@@ -463,7 +466,8 @@ class ProxyServerApiTest(AdminApiTestBase):
         keys = {item["key"] for item in CONFIG_SCHEMA}
         for key in ("PROXY_SERVER_ENABLED", "PROXY_SERVER_HTTP_PORT",
                     "PROXY_SERVER_SOCKS5_PORT", "PROXY_SERVER_STRATEGY",
-                    "PROXY_SERVER_TEST_URLS", "PROXY_SERVER_SEARCH_TEST_URLS"):
+                    "PROXY_SERVER_TEST_URLS", "PROXY_SERVER_SEARCH_TEST_URLS",
+                    "PROXY_SERVER_COUNTRIES"):
             self.assertIn(key, keys)
 
 
