@@ -464,6 +464,30 @@ class ProxyServerManager(object):
             ))
             return entries[0]
 
+    def _pick_many(self, protocol, limit=3):
+        """按策略返回最多 limit 个候选（用于失败自动换下一个）。"""
+        with self._lock:
+            entries = list(self._candidates.get(protocol) or [])
+            now = time.time()
+            entries = [item for item in entries if (item.get("cooldown") or 0) <= now]
+            if not entries:
+                return []
+            strategy = self._strategy
+            if strategy == "random":
+                import random
+                return [random.choice(entries)]
+            if strategy == "round_robin":
+                start = self._rr.get(protocol, 0)
+                ordered = entries[start:] + entries[:start]
+                self._rr[protocol] = start + 1
+                return [item["proxy"] for item in ordered[:max(1, limit)]]
+            entries.sort(key=lambda item: (
+                0 if (self._prefer_search and item.get("search_hits")) else 1,
+                item.get("latency_ms") or 999999,
+                item.get("failures") or 0,
+            ))
+            return [item["proxy"] for item in entries[:max(1, limit)]]
+
     def _mark_failure(self, proxy, reason=""):
         with self._lock:
             score = dict(self._scores.get(proxy) or {})
@@ -496,79 +520,99 @@ class ProxyServerManager(object):
                 return
             method, target, version = parts[0], parts[1], parts[2]
             headers = lines[1:]
-            entry = self._pick("http")
-            proxy = entry.get("proxy") if isinstance(entry, dict) else entry
-            if not proxy:
+            candidates = self._pick_many("http", limit=3)
+            if not candidates:
                 self._send_error(client, 502, "No upstream proxy available")
                 return
-            host, port, username, password = _parse_proxy_addr(proxy)
-            if not host:
-                self._mark_failure(proxy, "invalid proxy")
-                self._send_error(client, 502, "Invalid upstream proxy")
-                return
-            upstream = socket.create_connection((host, port), timeout=CONNECT_TIMEOUT)
-            upstream.settimeout(30)
-            if method.upper() == "CONNECT":
-                lines_out = ["CONNECT %s %s" % (target, version), "Host: %s" % target]
-                if username:
-                    lines_out.append("Proxy-Authorization: " + _basic_auth(username, password))
-                upstream.sendall(("\r\n".join(lines_out) + "\r\n\r\n").encode("latin-1"))
-                reply = _recv_until(upstream, b"\r\n\r\n")
-                if not reply:
-                    self._mark_failure(proxy, "connect no reply")
-                    self._send_error(client, 502, "Upstream CONNECT failed")
-                    return
-                status_line = reply.split(b"\r\n", 1)[0].decode("latin-1", "replace")
-                if " 200 " not in status_line + " ":
-                    self._mark_failure(proxy, "connect %s" % status_line[:80])
-                    self._send_error(client, 502, "Upstream CONNECT rejected: " + status_line[:120])
-                    return
-                client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-                self._stats["http_connect"] += 1
-                if rest:
-                    upstream.sendall(rest)
-                _relay(client, upstream)
-                upstream = None
-                return
-            # 普通 HTTP 代理请求（请求行使用绝对 URI）
-            if not (target.startswith("http://") or target.startswith("https://")):
+            if not method.upper() == "CONNECT" and not (
+                    target.startswith("http://") or target.startswith("https://")):
                 self._send_error(client, 400, "This is a proxy server; use absolute URL or CONNECT")
                 return
-            filtered = []
-            for line in headers:
-                lower = line.lower()
-                if lower.startswith("proxy-connection:"):
+            last_error = ""
+            for proxy in candidates:
+                host, port, username, password = _parse_proxy_addr(proxy)
+                if not host:
                     continue
-                if lower.startswith("proxy-authorization:"):
-                    continue
-                filtered.append(line)
-            filtered.append("Connection: close")
-            if username:
-                filtered.append("Proxy-Authorization: " + _basic_auth(username, password))
-            body = rest
-            content_length = 0
-            for line in headers:
-                if line.lower().startswith("content-length:"):
-                    try:
-                        content_length = int(line.split(":", 1)[1].strip())
-                    except Exception:
-                        content_length = 0
-                    break
-            if content_length > 0 and len(body) < content_length:
-                body += _read_exact(client, content_length - len(body))
-            request = ("%s %s %s\r\n" % (method, target, version)
-                       + "\r\n".join(filtered) + "\r\n\r\n").encode("latin-1") + body
-            upstream.sendall(request)
-            self._stats["http_plain"] += 1
-            upstream.settimeout(RELAY_TIMEOUT)
-            while True:
+                upstream = None
                 try:
-                    data = upstream.recv(65536)
-                except socket.timeout:
-                    break
-                if not data:
-                    break
-                client.sendall(data)
+                    upstream = socket.create_connection((host, port), timeout=CONNECT_TIMEOUT)
+                    upstream.settimeout(30)
+                    if method.upper() == "CONNECT":
+                        lines_out = ["CONNECT %s %s" % (target, version), "Host: %s" % target]
+                        if username:
+                            lines_out.append("Proxy-Authorization: " + _basic_auth(username, password))
+                        upstream.sendall(("\r\n".join(lines_out) + "\r\n\r\n").encode("latin-1"))
+                        reply = _recv_until(upstream, b"\r\n\r\n")
+                        if not reply:
+                            raise ConnectionError("upstream CONNECT no reply")
+                        status_line = reply.split(b"\r\n", 1)[0].decode("latin-1", "replace")
+                        if " 200 " not in (status_line + " "):
+                            raise ConnectionError("upstream CONNECT rejected: %s" % status_line[:100])
+                        client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                        self._stats["http_connect"] += 1
+                        if rest:
+                            upstream.sendall(rest)
+                        _relay(client, upstream)
+                        upstream = None
+                        return
+                    # 普通 HTTP：先读上游响应头，>=400 时尝试下一个候选
+                    filtered = []
+                    for line in headers:
+                        lower = line.lower()
+                        if lower.startswith("proxy-connection:") or lower.startswith("proxy-authorization:"):
+                            continue
+                        filtered.append(line)
+                    filtered.append("Connection: close")
+                    if username:
+                        filtered.append("Proxy-Authorization: " + _basic_auth(username, password))
+                    body = rest
+                    content_length = 0
+                    for line in headers:
+                        if line.lower().startswith("content-length:"):
+                            try:
+                                content_length = int(line.split(":", 1)[1].strip())
+                            except Exception:
+                                content_length = 0
+                            break
+                    if content_length > 0 and len(body) < content_length:
+                        body += _read_exact(client, content_length - len(body))
+                    request = ("%s %s %s\r\n" % (method, target, version)
+                               + "\r\n".join(filtered) + "\r\n\r\n").encode("latin-1") + body
+                    upstream.sendall(request)
+                    response_head = _recv_until(upstream, b"\r\n\r\n")
+                    if not response_head:
+                        raise ConnectionError("upstream no response")
+                    status_part = response_head.split(b"\r\n", 1)[0]
+                    try:
+                        status_code = int(status_part.split(b" ")[1])
+                    except Exception:
+                        status_code = 200
+                    if status_code >= 400:
+                        raise ConnectionError("upstream HTTP %s" % status_code)
+                    client.sendall(response_head)
+                    self._stats["http_plain"] += 1
+                    upstream.settimeout(RELAY_TIMEOUT)
+                    while True:
+                        try:
+                            data = upstream.recv(65536)
+                        except socket.timeout:
+                            break
+                        if not data:
+                            break
+                        client.sendall(data)
+                    upstream = None
+                    return
+                except Exception as exc:  # noqa: BLE001
+                    last_error = "%s: %s" % (type(exc).__name__, exc)
+                    self._mark_failure(proxy, last_error)
+                    try:
+                        if upstream is not None:
+                            upstream.close()
+                    except Exception:
+                        pass
+                    upstream = None
+                    continue
+            self._send_error(client, 502, "All upstream proxies failed: " + last_error[:120])
         except Exception as exc:  # noqa: BLE001
             logger.debug("HTTP 网关连接异常: %s", exc)
             try:
@@ -577,12 +621,15 @@ class ProxyServerManager(object):
                 pass
         finally:
             self._stats["active"] = max(0, self._stats["active"] - 1)
-            for sock in (upstream, client):
-                try:
-                    if sock is not None:
-                        sock.close()
-                except Exception:
-                    pass
+            try:
+                if upstream is not None:
+                    upstream.close()
+            except Exception:
+                pass
+            try:
+                client.close()
+            except Exception:
+                pass
 
     @staticmethod
     def _send_error(client, status, message):
@@ -624,14 +671,14 @@ class ProxyServerManager(object):
                 client.sendall(b"\x05\x08\x00\x01\x00\x00\x00\x00\x00\x00")
                 return
             port = int.from_bytes(_read_exact(client, 2), "big")
-            entry = self._pick("socks5")
-            proxy = entry.get("proxy") if isinstance(entry, dict) else entry
-            if not proxy:
-                client.sendall(b"\x05\x01\x00\x01\x00\x00\x00\x00\x00\x00")
-                return
-            upstream = self._socks5_connect_upstream(proxy, host, port)
-            if upstream is None:
+            candidates = self._pick_many("socks5", limit=3)
+            upstream = None
+            for proxy in candidates:
+                upstream = self._socks5_connect_upstream(proxy, host, port)
+                if upstream is not None:
+                    break
                 self._mark_failure(proxy, "socks5 upstream failed")
+            if upstream is None:
                 client.sendall(b"\x05\x01\x00\x01\x00\x00\x00\x00\x00\x00")
                 return
             client.sendall(b"\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00")
