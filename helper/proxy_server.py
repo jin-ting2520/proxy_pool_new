@@ -382,7 +382,7 @@ class ProxyServerManager(object):
                 for score in self._scores.values():
                     if score.get("protocol") != protocol:
                         continue
-                    if now - float(score.get("checked_epoch") or 0) > 900:
+                    if now - float(score.get("checked_epoch") or 0) > 600:
                         continue
                     if float(score.get("cooldown") or 0) > now:
                         continue
@@ -579,7 +579,8 @@ class ProxyServerManager(object):
                 upstream = None
                 try:
                     upstream = socket.create_connection((host, port), timeout=CONNECT_TIMEOUT)
-                    upstream.settimeout(30)
+                    # 握手阶段用短超时，避免上游代理接受 TCP 但不响应时把客户端拖到 30 秒
+                    upstream.settimeout(CONNECT_TIMEOUT)
                     if method.upper() == "CONNECT":
                         lines_out = ["CONNECT %s %s" % (target, version), "Host: %s" % target]
                         if username:
@@ -592,6 +593,7 @@ class ProxyServerManager(object):
                         if " 200 " not in (status_line + " "):
                             raise ConnectionError("upstream CONNECT rejected: %s" % status_line[:100])
                         client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                        upstream.settimeout(RELAY_TIMEOUT)
                         self._stats["http_connect"] += 1
                         if rest:
                             upstream.sendall(rest)
