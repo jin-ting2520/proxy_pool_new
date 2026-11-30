@@ -470,14 +470,31 @@ class ProxyServerManager(object):
             ))
             return entries[0]
 
-    def _pick_many(self, protocol, limit=3):
-        """按策略返回最多 limit 个候选（用于失败自动换下一个）。"""
+    def _target_search_urls(self, target):
+        """把请求目标主机映射到对应的搜索引擎测速地址（google.com → Google 测试 URL）。"""
+        target = str(target or "").split(":")[0].lower()
+        if not target:
+            return []
+        matched = []
+        for url in self._test_urls:
+            host = str(url).split("://", 1)[-1].split("/", 1)[0].split(":")[0].lower()
+            if host and host in target:
+                matched.append(url)
+        return matched
+
+    def _pick_many(self, protocol, limit=3, target=None):
+        """按策略/目标站点返回最多 limit 个候选（用于失败自动换下一个）。
+
+        target 为请求目标主机（如 www.google.com:443）时：优先选择「该目标站点
+        可访问」的代理（利用百度/Google 测速结果），再按整体搜索引擎通过数与延迟排序。
+        """
         with self._lock:
             entries = list(self._candidates.get(protocol) or [])
             now = time.time()
             entries = [item for item in entries if (item.get("cooldown") or 0) <= now]
             if not entries:
                 return []
+            target_urls = self._target_search_urls(target) if self._prefer_search else []
             strategy = self._strategy
             if strategy == "random":
                 import random
@@ -487,11 +504,19 @@ class ProxyServerManager(object):
                 ordered = entries[start:] + entries[:start]
                 self._rr[protocol] = start + 1
                 return [item["proxy"] for item in ordered[:max(1, limit)]]
-            entries.sort(key=lambda item: (
-                -int(item.get("search_hits") or 0) if self._prefer_search else 0,
-                item.get("latency_ms") or 999999,
-                item.get("failures") or 0,
-            ))
+
+            def key(item):
+                search_ok = item.get("search_ok") or {}
+                if target_urls:
+                    target_ok = 0 if any(search_ok.get(url) for url in target_urls) else 1
+                else:
+                    target_ok = 0
+                search_rank = -int(item.get("search_hits") or 0) if self._prefer_search else 0
+                return (target_ok, search_rank,
+                        item.get("latency_ms") or 999999,
+                        item.get("failures") or 0)
+
+            entries.sort(key=key)
             return [item["proxy"] for item in entries[:max(1, limit)]]
 
     def _mark_failure(self, proxy, reason=""):
@@ -526,7 +551,12 @@ class ProxyServerManager(object):
                 return
             method, target, version = parts[0], parts[1], parts[2]
             headers = lines[1:]
-            candidates = self._pick_many("http", limit=3)
+            connect_target = target
+            if method.upper() == "CONNECT":
+                connect_target = target.split(":")[0]
+            else:
+                connect_target = target.split("://", 1)[-1].split("/", 1)[0]
+            candidates = self._pick_many("http", limit=3, target=connect_target)
             if not candidates:
                 self._send_error(client, 502, "No upstream proxy available")
                 return
@@ -677,7 +707,7 @@ class ProxyServerManager(object):
                 client.sendall(b"\x05\x08\x00\x01\x00\x00\x00\x00\x00\x00")
                 return
             port = int.from_bytes(_read_exact(client, 2), "big")
-            candidates = self._pick_many("socks5", limit=3)
+            candidates = self._pick_many("socks5", limit=3, target=host)
             upstream = None
             for proxy in candidates:
                 upstream = self._socks5_connect_upstream(proxy, host, port)

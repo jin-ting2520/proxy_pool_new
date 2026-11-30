@@ -148,6 +148,22 @@ class SelectionTest(unittest.TestCase):
         self.manager._candidates = {"http": []}
         self.assertIsNone(self.manager._pick("http"))
 
+    def test_pick_many_target_google_prefers_google_capable(self):
+        self.manager._prefer_search = True
+        self.manager._test_urls = ["https://www.baidu.com", "https://www.google.com"]
+        self.manager._candidates = {"http": [
+            {"proxy": "baidu-only", "latency_ms": 100, "search_hits": 1,
+             "search_ok": {"https://www.baidu.com": True, "https://www.google.com": False},
+             "cooldown": 0, "failures": 0},
+            {"proxy": "google-ok", "latency_ms": 900, "search_hits": 1,
+             "search_ok": {"https://www.baidu.com": False, "https://www.google.com": True},
+             "cooldown": 0, "failures": 0},
+        ]}
+        ordered = self.manager._pick_many("http", target="www.google.com")
+        self.assertEqual(ordered[0], "google-ok")
+        ordered_baidu = self.manager._pick_many("http", target="www.baidu.com")
+        self.assertEqual(ordered_baidu[0], "baidu-only")
+
     def test_status_shape(self):
         self.manager._read_config()
         status = self.manager.status()
